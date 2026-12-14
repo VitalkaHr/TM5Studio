@@ -1,0 +1,97 @@
+<Window x:Class="Studio.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="TM5 Studio" Width="980" Height="700" MinWidth="860" MinHeight="658" WindowStartupLocation="CenterScreen" Background="#0C1119" Foreground="#F2F6FB" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+ <Window.Resources>
+  <SolidColorBrush x:Key="dim" Color="#A0B0C4"/>
+  <SolidColorBrush x:Key="mint" Color="#53E4BA"/>
+  <Style TargetType="Border" x:Key="card">
+   <Setter Property="Background" Value="#151D29"/><Setter Property="BorderBrush" Value="#273344"/>
+   <Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="22,18"/>
+  </Style>
+  <Style TargetType="TextBlock" x:Key="label"><Setter Property="Foreground" Value="{StaticResource dim}"/><Setter Property="FontSize" Value="13"/></Style>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#253349"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="Padding" Value="15,8"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border CornerRadius="8" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".84"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ComboBox">
+   <Setter Property="Height" Value="39"/><Setter Property="Margin" Value="0,5,0,12"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+    <Grid>
+     <ToggleButton IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}" Focusable="False" ClickMode="Press">
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="#0F1621" BorderBrush="#354359" BorderThickness="1" CornerRadius="7">
+       <Path Data="M0 0 L5 5 L10 0" Stroke="#AAC1DA" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14"/>
+      </Border></ControlTemplate></ToggleButton.Template>
+     </ToggleButton>
+     <ContentPresenter Margin="12,0,30,0" VerticalAlignment="Center" IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}"/>
+     <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True">
+      <Border Background="#223043" CornerRadius="6" MinWidth="{TemplateBinding ActualWidth}" Padding="4"><ScrollViewer MaxHeight="320"><ItemsPresenter/></ScrollViewer></Border>
+     </Popup>
+    </Grid>
+    <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ComboBoxItem"><Setter Property="Padding" Value="10,6"/><Setter Property="Foreground" Value="White"/>
+   <Style.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter Property="Foreground" Value="Black"/></Trigger>
+    <Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="Black"/></Trigger></Style.Triggers>
+  </Style>
+ </Window.Resources>
+ <Border Background="#0C1119" Padding="28,20"><Grid>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,18">
+   <Border Background="#163B38" CornerRadius="10" Width="42" Height="42">
+    <Path Stroke="{StaticResource mint}" StrokeThickness="2.4" Data="M0 12 H5 L9 2 L14 20 L18 9 L21 12 H26" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+   </Border>
+   <TextBlock Text="TM5 Studio" FontSize="23" FontWeight="SemiBold" Margin="12,0" VerticalAlignment="Center"/>
+   <TextBlock Text="v0.1" Style="{StaticResource label}" VerticalAlignment="Center"/>
+   <Button Content="Выбрать папку TM5" HorizontalAlignment="Right" Click="Choose" IsEnabled="{Binding Idle}"/>
+  </DockPanel>
+  <Border Grid.Row="1" Style="{StaticResource card}" Margin="0,0,0,16">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="2.2*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <StackPanel Margin="0,0,32,0">
+     <DockPanel><TextBlock Text="Оперативная память" Style="{StaticResource label}"/><TextBlock HorizontalAlignment="Right" Foreground="{StaticResource mint}" Text="{Binding Percent}"/></DockPanel>
+     <TextBlock Text="{Binding Used}" FontSize="24" FontWeight="SemiBold" Margin="0,1,0,9"/>
+     <UniformGrid x:Name="Meter" Rows="1" Height="7"/>
+    </StackPanel>
+    <StackPanel Grid.Column="1" Margin="16,0"><TextBlock Style="{StaticResource label}" Text="Доступно"/><TextBlock Text="{Binding Free}" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="Физическая память" Style="{StaticResource label}"/></StackPanel>
+    <StackPanel Grid.Column="2" Margin="16,0"><TextBlock Style="{StaticResource label}" Text="Процессор"/><TextBlock Text="{Binding Threads}" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="Логических ядер" Style="{StaticResource label}"/></StackPanel>
+   </Grid>
+  </Border>
+  <Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="350"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Border Style="{StaticResource card}" Margin="0,0,16,0">
+    <DockPanel>
+     <TextBlock DockPanel.Dock="Top" Text="Параметры теста" FontWeight="SemiBold" FontSize="18" Margin="0,0,0,15"/>
+     <Button DockPanel.Dock="Bottom" x:Name="Action" Click="Toggle" Background="{StaticResource mint}" Foreground="#092921" FontWeight="SemiBold" Height="44" FontSize="15" Content="▶    Начать тест"/>
+     <StackPanel IsEnabled="{Binding Idle}">
+      <TextBlock Text="Профиль" Style="{StaticResource label}"/><ComboBox x:Name="Profile" SelectionChanged="Changed"/>
+      <TextBlock Text="Минимальное время" Style="{StaticResource label}"/><ComboBox x:Name="Duration" SelectionChanged="Changed"/>
+      <TextBlock Text="Выделение памяти" Style="{StaticResource label}"/><ComboBox x:Name="Mode" SelectionChanged="Changed"/>
+      <TextBlock Text="Объём памяти и потоки выбирает TM5." FontSize="12" Foreground="{StaticResource dim}"/>
+     </StackPanel>
+    </DockPanel>
+   </Border>
+   <Border Grid.Column="1" Style="{StaticResource card}">
+    <DockPanel>
+     <TextBlock DockPanel.Dock="Top" Text="Сеанс" FontWeight="SemiBold" FontSize="18"/>
+     <DockPanel DockPanel.Dock="Top" Margin="0,12,0,14">
+      <TextBlock Text="{Binding Elapsed}" FontFamily="Consolas" FontSize="29" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Status" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource mint}"/>
+     </DockPanel>
+     <Border DockPanel.Dock="Top" Height="1" Background="#2A374A"/>
+     <DockPanel DockPanel.Dock="Top" Margin="0,12,0,10">
+      <TextBlock Text="Журнал событий" Style="{StaticResource label}" VerticalAlignment="Center"/>
+      <Button HorizontalAlignment="Right" Content="Открыть папку" Click="Open" Padding="10,5" FontSize="12" x:Name="Logs"/>
+     </DockPanel>
+     <TextBox x:Name="ConsoleBox" Background="Transparent" BorderThickness="0" Foreground="#C3D0E0" FontFamily="Consolas" FontSize="13" TextWrapping="Wrap" IsReadOnly="True" VerticalScrollBarVisibility="Auto"/>
+    </DockPanel>
+   </Border>
+  </Grid>
+  <DockPanel Grid.Row="3" Margin="1,14,1,0"><TextBlock Text="TM5  0.13.1" Foreground="{StaticResource mint}" DockPanel.Dock="Right" Margin="16,0,0,0"/><TextBlock Text="{Binding Location}" ToolTip="{Binding Location}" TextTrimming="CharacterEllipsis" Style="{StaticResource label}"/></DockPanel>
+ </Grid>
+</Border></Window>

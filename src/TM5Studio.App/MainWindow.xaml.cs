@@ -1,0 +1,217 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace Studio;
+
+public record Preferences(string Folder, int Profile, int Time, int Mode);
+
+public class Dashboard : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public void Refresh() => PropertyChanged?.Invoke(this, new(null));
+    public string Location { get; set; } = "";
+    public bool Idle { get; set; } = true;
+    public int Threads => Environment.ProcessorCount;
+    public string Used { get; private set; } = "—";
+    public string Free { get; private set; } = "—";
+    public string Percent { get; private set; } = "—";
+    public string Elapsed => Clock.Elapsed.ToString(@"hh\:mm\:ss");
+    public Stopwatch Clock { get; } = new();
+    [DllImport("kernel32.dll")]
+    static extern bool GlobalMemoryStatusEx([In, Out] ulong[] data);
+    public double Measure()
+    {
+        ulong[] data = [64, 0, 0, 0, 0, 0, 0, 0];
+        if (!GlobalMemoryStatusEx(data) || data[1] == 0) return 0;
+        var total = data[1] / 1073741824d;
+        var free = data[2] / 1073741824d;
+        var ratio = 1 - free / total;
+        Used = $"{total - free:F1} из {total:F1} ГБ";
+        Free = $"{free:F1} ГБ";
+        Percent = ratio.ToString("P0");
+        return ratio;
+    }
+}
+
+public partial class MainWindow : Window
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--host") return Engine.Host(args);
+        return new Application().Run(new MainWindow());
+    }
+    readonly Dashboard vm = new();
+    readonly string settings = Path.Combine(Engine.Data, "settings.json");
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly Brush off = new SolidColorBrush(Color.FromRgb(43, 58, 77));
+    EventWaitHandle? stop;
+    Guid id;
+    bool ready, stopping;
+    string log = "";
+    public MainWindow()
+    {
+        InitializeComponent();
+        DataContext = vm;
+        Preferences? pref = null;
+        try { pref = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(settings)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        vm.Location = pref?.Folder ?? Engine.Locate() ?? "";
+        Profile.ItemsSource = Engine.Profiles;
+        Profile.SelectedIndex = pref != null && (uint)pref.Profile < Engine.Profiles.Length ? pref.Profile : Array.IndexOf(Engine.Profiles, "Universal 2 @ LMhz");
+        Duration.ItemsSource = Engine.Minutes.Select(m => $"{m} мин").ToArray();
+        Duration.SelectedIndex = pref != null && (uint)pref.Time < Engine.Minutes.Length ? pref.Time : 1;
+        Mode.ItemsSource = new[] { "VirtualAlloc  ·  без AWE", "Авто  ·  настройки TM5" };
+        Mode.SelectedIndex = pref?.Mode == 1 ? 1 : 0;
+        for (int i = 0; i < 42; i++) Meter.Children.Add(new System.Windows.Controls.Border { CornerRadius = new(2), Margin = new(0, 0, 3, 0) });
+        Logs.IsEnabled = false;
+        ready = true;
+        Validate();
+        Tick();
+        timer.Tick += (_, _) => Tick();
+        timer.Start();
+        Closing += (_, e) =>
+        {
+            if (vm.Idle) return;
+            e.Cancel = true;
+            if (MessageBox.Show("Остановить тест перед закрытием? После остановки закройте окно ещё раз.", "TM5 Studio", MessageBoxButton.YesNo) == MessageBoxResult.Yes) RequestStop();
+        };
+    }
+
+    void Tick()
+    {
+        var ratio = vm.Measure();
+        for (int i = 0; i < Meter.Children.Count; i++)
+            ((System.Windows.Controls.Border)Meter.Children[i]).Background = i < Math.Round(ratio * Meter.Children.Count) ? (Brush)Resources["mint"] : off;
+        if (!vm.Idle) Read(false);
+        vm.Refresh();
+    }
+    void ShowState(string text, bool warning = false)
+    {
+        Status.Text = text;
+        Status.Foreground = warning ? Brushes.SandyBrown : (Brush)Resources["mint"];
+    }
+    void Choose(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Папка с TM5.exe и bin" };
+        if (dialog.ShowDialog(this) != true) return;
+        vm.Location = dialog.FolderName;
+        vm.Refresh();
+        Validate();
+    }
+    void Changed(object sender, RoutedEventArgs e) { if (ready) Validate(); }
+    void Validate()
+    {
+        vm.Clock.Reset();
+        Action.IsEnabled = false;
+        try
+        {
+            if (string.IsNullOrEmpty(vm.Location)) throw new IOException("Выберите папку с TM5.exe.");
+            Engine.Check(vm.Location, Profile.SelectedIndex);
+            int count = Engine.Profiles.Count(p => File.Exists(Path.Combine(vm.Location, "bin", p + ".cfg")));
+            ConsoleBox.Text = $"TM5.exe и DLL проверены.\nНайдено профилей: {count} из {Engine.Profiles.Length}.\n\n{Profile.SelectedItem}\n\nТест завершится после окончания текущего цикла. Для запуска потребуются права администратора.";
+            if (Profile.SelectedItem.ToString()!.StartsWith("Default")) ConsoleBox.Text += "\n\nВ профиле есть ссылки на отсутствующие секции тестов.";
+            ShowState("Готов к запуску");
+            Action.IsEnabled = true;
+        }
+        catch (Exception ex) { ShowState("Проверьте папку", true); ConsoleBox.Text = ex.Message; }
+    }
+    void Open(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(Engine.Folder(id)) { UseShellExecute = true }); }
+        catch (Exception ex) { MessageBox.Show(ex.Message); }
+    }
+    void RequestStop()
+    {
+        if (stop == null) return;
+        stopping = true;
+        stop.Set();
+        Action.IsEnabled = false;
+        ShowState("Остановка…", true);
+    }
+    void Read(bool ended, int exit = 0)
+    {
+        Logs.IsEnabled = Directory.Exists(Engine.Folder(id));
+        try
+        {
+            var next = Engine.Log(id);
+            if (next != log) { log = next; ConsoleBox.Text = log; ConsoleBox.ScrollToEnd(); }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (ended) ConsoleBox.Text = "Журнал недоступен. Результат не подтверждён.";
+        }
+        var result = Journal.Read(log, ended, stopping, File.Exists(Path.Combine(Engine.Folder(id), "Crash.log")));
+        if (ended && exit != 0)
+        {
+            ConsoleBox.AppendText("\n" + (exit == 3 ? "Запуск отменён или TM5 уже работает." : "Проверьте файлы TM5 и права доступа. Код запуска " + exit));
+            ShowState("Сбой запуска", true);
+            return;
+        }
+        if (stopping && !ended) { ShowState("Остановка…", true); return; }
+        ShowState(result switch
+        {
+            Result.Passed => "Пройдено",
+            Result.Stopped => "Остановлено",
+            Result.Errors => "Ошибки памяти",
+            Result.Fault => "Ошибка TM5",
+            Result.Running => "Идёт тест",
+            Result.Waiting => "Ожидание TM5",
+            _ => "Нет результата"
+        }, result is Result.Errors or Result.Fault or Result.Unknown);
+    }
+    async void Toggle(object sender, RoutedEventArgs e)
+    {
+        if (!vm.Idle) { RequestStop(); return; }
+        if (Engine.Busy()) { MessageBox.Show("TM5 уже запущен. Закройте его перед новым тестом."); return; }
+        if (MessageBox.Show(this, $"{Profile.SelectedItem} · {Duration.SelectedItem} минимум\n{Mode.SelectedItem}\n\nTM5 может занять большую часть доступной памяти. Сохраните работу. Запустить тест?", "TM5 Studio", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        try
+        {
+            Engine.Check(vm.Location, Profile.SelectedIndex);
+            Directory.CreateDirectory(Engine.Data);
+            File.WriteAllText(settings + ".tmp", JsonSerializer.Serialize(new Preferences(vm.Location, Profile.SelectedIndex, Duration.SelectedIndex, Mode.SelectedIndex)));
+            File.Move(settings + ".tmp", settings, true);
+            id = Guid.NewGuid();
+            stop = new EventWaitHandle(false, EventResetMode.ManualReset, Engine.Signal(id));
+            vm.Idle = false;
+            stopping = false;
+            log = "";
+            ConsoleBox.Text = "Ожидание журнала TM5…";
+            Logs.IsEnabled = false;
+            ShowState("Запуск…");
+            Action.Content = "■    Остановить";
+            Action.Background = Brushes.LightSalmon;
+            vm.Refresh();
+            var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
+            foreach (var arg in new[] { "--host", id.ToString("N"), Profile.SelectedIndex.ToString(), Engine.Minutes[Duration.SelectedIndex].ToString(), Mode.SelectedIndex == 0 ? "10" : "9", vm.Location })
+                info.ArgumentList.Add(arg);
+            using var host = Process.Start(info)!;
+            vm.Clock.Restart();
+            await host.WaitForExitAsync();
+            Read(true, host.ExitCode);
+        }
+        catch (Exception ex)
+        {
+            ShowState("Запуск отменён", true);
+            ConsoleBox.Text = ex.Message;
+        }
+        finally
+        {
+            vm.Clock.Stop();
+            stop?.Dispose();
+            stop = null;
+            vm.Idle = true;
+            Action.IsEnabled = true;
+            Action.Content = "▶    Начать тест";
+            Action.Background = (Brush)Resources["mint"];
+            vm.Refresh();
+        }
+    }
+}

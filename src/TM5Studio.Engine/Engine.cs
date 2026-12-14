@@ -1,0 +1,92 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Studio;
+
+public static class Engine
+{
+    static readonly Dictionary<string, string> Hashes = JsonSerializer.Deserialize<Dictionary<string, string>>(
+        JsonDocument.Parse(typeof(Engine).Assembly.GetManifestResourceStream("inventory.json")!)
+        .RootElement)!;
+    public static readonly string[] Profiles = Hashes.Keys.Where(k => k.EndsWith(".cfg"))
+        .Select(k => Path.GetFileNameWithoutExtension(k)).ToArray();
+    public static readonly int[] Minutes = [1, 5, 15, 30, 60, 90, 120, 180];
+    public static readonly string Data = Path.Combine(Environment.GetFolderPath(
+        Environment.SpecialFolder.LocalApplicationData), "TM5Studio");
+    public static string Folder(Guid id) => Path.Combine(Data, "Runs", id.ToString("N"));
+    public static string? Locate()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            foreach (var sub in new[] { "TM5", "research/v0.13.1/original" })
+            {
+                var path = Path.Combine(dir.FullName, sub);
+                if (File.Exists(Path.Combine(path, "TM5.exe"))) return path;
+            }
+        return null;
+    }
+    public static void Check(string source, int profile, string? target = null)
+    {
+        foreach (var key in new[] { "TM5.exe", "TM5.dll", "bin/MT0.dll", "bin/" + Profiles[profile] + ".cfg" })
+        {
+            var bytes = File.ReadAllBytes(Path.Combine(source, key));
+            if (!Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(Hashes[key]))
+                throw new InvalidDataException("Контрольная сумма не совпадает. " + key);
+            if (target != null)
+            {
+                using var output = new FileStream(Path.Combine(target, key), FileMode.CreateNew);
+                output.Write(bytes);
+            }
+        }
+    }
+    public static bool Busy()
+    {
+        var items = Process.GetProcessesByName("TM5");
+        foreach (var p in items) p.Dispose();
+        return items.Length != 0;
+    }
+    public static string Log(Guid id)
+    {
+        using var stream = new FileStream(Path.Combine(Folder(id), "Log.txt"), FileMode.Open,
+            FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+    public static string Signal(Guid id) => @"Local\TM5Studio.Stop." + id.ToString("N");
+
+    public static int Host(string[] args)
+    {
+        try
+        {
+            if (args.Length != 6 || !Guid.TryParseExact(args[1], "N", out var id)
+                || !int.TryParse(args[2], out int profile) || !int.TryParse(args[3], out int minutes)
+                || !Minutes.Contains(minutes) || args[4] is not ("9" or "10")) return 2;
+            using var stop = EventWaitHandle.OpenExisting(Signal(id));
+            using var mutex = new Mutex(true, @"Local\TM5Studio.Engine", out bool first);
+            if (!first || Busy()) return 3;
+            var run = Folder(id);
+            if (Directory.Exists(run)) return 2;
+            Directory.CreateDirectory(Path.Combine(run, "bin"));
+            Check(args[5], profile, run);
+            File.WriteAllText(Path.Combine(run, "TM5.ini"), $"[Settings]\r\nCapable={args[4]}\r\nDebug Level=1\r\n");
+            if (stop.WaitOne(0) || Busy()) return 3;
+            var info = new ProcessStartInfo(Path.Combine(run, "TM5.exe"),
+                $"Config File=\"{Profiles[profile]}.cfg\" Minutes={minutes} Cores=0")
+            { WorkingDirectory = run, UseShellExecute = false };
+            using var process = Process.Start(info)!;
+            Watch(process, stop);
+            return process.ExitCode == 0 ? 0 : 4;
+        }
+        catch (Exception) { return 2; }
+    }
+
+    public static void Watch(Process process, WaitHandle stop)
+    {
+        while (!process.WaitForExit(350))
+        {
+            if (!stop.WaitOne(0)) continue;
+            process.Refresh();
+            if (process.CloseMainWindow()) { process.WaitForExit(); break; }
+        }
+    }
+}

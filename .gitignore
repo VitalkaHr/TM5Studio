@@ -1,0 +1,15 @@
+research/*/original/
+research/*/*.7z
+research/*/README.upstream.md
+research/*/runtime/
+
+.sdk/
+sdk.zip
+**/bin/
+**/obj/
+release/
+*.user
+research/
+TM5/
+preview.png
+.vs/

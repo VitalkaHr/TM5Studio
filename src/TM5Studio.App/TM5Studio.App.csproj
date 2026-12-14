@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><UseWPF>true</UseWPF><OutputType>WinExe</OutputType><AssemblyName>TM5Studio</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../TM5Studio.Engine/TM5Studio.Engine.csproj"/></ItemGroup>
+</Project>
