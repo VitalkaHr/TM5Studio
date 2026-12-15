@@ -12,11 +12,32 @@ public static class Engine
     public static readonly string[] Profiles = Hashes.Keys.Where(k => k.EndsWith(".cfg"))
         .Select(k => Path.GetFileNameWithoutExtension(k)).ToArray();
     public static readonly int[] Minutes = [1, 5, 15, 30, 60, 90, 120, 180];
-    public static readonly string Data = Path.Combine(Environment.GetFolderPath(
+    public static readonly bool Portable = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.flag"));
+    public static string SavePath(string folder) => Portable && Path.GetFullPath(folder).StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase)
+        ? Path.GetRelativePath(AppContext.BaseDirectory, folder) : folder;
+    public static string RestorePath(string? folder)
+    {
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            try
+            {
+                var path = Portable ? Path.GetFullPath(folder, AppContext.BaseDirectory) : folder;
+                if (!Portable || File.Exists(Path.Combine(path, "TM5.exe"))) return path;
+            }
+            catch (ArgumentException) { }
+        }
+        return Locate() ?? "";
+    }
+    public static readonly string Data = Portable ? Path.Combine(AppContext.BaseDirectory, "Data") : Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "TM5Studio");
     public static string Folder(Guid id) => Path.Combine(Data, "Runs", id.ToString("N"));
     public static string? Locate()
     {
+        if (Portable)
+        {
+            var local = Path.Combine(AppContext.BaseDirectory, "TM5");
+            return File.Exists(Path.Combine(local, "TM5.exe")) ? local : null;
+        }
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
             foreach (var sub in new[] { "TM5", "research/v0.13.1/original" })
             {

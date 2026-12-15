@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--sensors") return Sensors.Run(args);
         if (args.Length > 0 && args[0] == "--host") return Engine.Host(args);
         return new Application().Run(new MainWindow());
     }
@@ -54,6 +55,17 @@ public partial class MainWindow : Window
     readonly Stopwatch uptime = Stopwatch.StartNew();
     Hardware info = Hardware.Empty("Чтение оборудования…");
     HardwareWindow? details;
+    SensorWindow? sensors;
+    string package = "";
+    void ShowSensors(object sender, RoutedEventArgs e)
+    {
+        if (sensors != null) { sensors.WindowState = WindowState.Normal; sensors.Activate(); return; }
+        var current = new SensorWindow { Owner = this };
+        sensors = current;
+        current.Package += text => { if (sensors == current) package = text; };
+        current.Closed += (_, _) => { sensors = null; package = ""; };
+        current.Show();
+    }
     Telemetry? telemetry;
     bool closed;
     async void StartMonitoring(object sender, RoutedEventArgs e)
@@ -87,7 +99,8 @@ public partial class MainWindow : Window
         Preferences? pref = null;
         try { pref = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(settings)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        vm.Location = pref?.Folder ?? Engine.Locate() ?? "";
+        vm.Location = Engine.RestorePath(pref?.Folder);
+        if (Engine.Portable) VersionTag.Text += "  Portable";
         Profile.ItemsSource = Engine.Profiles;
         Profile.SelectedIndex = pref != null && (uint)pref.Profile < Engine.Profiles.Length ? pref.Profile : Array.IndexOf(Engine.Profiles, "Universal 2 @ LMhz");
         Duration.ItemsSource = Engine.Minutes.Select(m => $"{m} мин").ToArray();
@@ -115,7 +128,7 @@ public partial class MainWindow : Window
         var now = uptime.Elapsed.TotalSeconds;
         var ram = vm.Measure();
         var (cpu, pages) = telemetry?.Sample() ?? (null, null);
-        CpuValue.Text = cpu is double load ? $"{load:F0} %" : "—";
+        CpuValue.Text = cpu is double load ? $"{load:F0} %" + package : "—" + package;
         CpuDetail.Text = info.Processor.Replace("(R)", "").Replace("(TM)", "");
         CpuDetail.ToolTip = info.Processor + " · " + info.Cores;
         CpuPeak.Text = "Пик  " + CpuGraph.Update(now, cpu) + (CpuGraph.HasData ? " %" : "");
@@ -211,7 +224,7 @@ public partial class MainWindow : Window
         {
             Engine.Check(vm.Location, Profile.SelectedIndex);
             Directory.CreateDirectory(Engine.Data);
-            File.WriteAllText(settings + ".tmp", JsonSerializer.Serialize(new Preferences(vm.Location, Profile.SelectedIndex, Duration.SelectedIndex, Mode.SelectedIndex)));
+            File.WriteAllText(settings + ".tmp", JsonSerializer.Serialize(new Preferences(Engine.SavePath(vm.Location), Profile.SelectedIndex, Duration.SelectedIndex, Mode.SelectedIndex)));
             File.Move(settings + ".tmp", settings, true);
             id = Guid.NewGuid();
             stop = new EventWaitHandle(false, EventResetMode.ManualReset, Engine.Signal(id));

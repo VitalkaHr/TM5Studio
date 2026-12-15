@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><UseWPF>true</UseWPF><OutputType>WinExe</OutputType><AssemblyName>TM5Studio</AssemblyName></PropertyGroup>
   <ItemGroup><ProjectReference Include="../TM5Studio.Engine/TM5Studio.Engine.csproj"/></ItemGroup>
+  <ItemGroup>
+    <Reference Include="../../vendor/*.dll" Exclude="../../vendor/*MonoPosixHelper.dll" />
+    <Content Include="../../vendor/*MonoPosixHelper.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
 </Project>

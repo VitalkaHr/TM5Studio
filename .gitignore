@@ -14,3 +14,7 @@ TM5/
 preview.png
 .vs/
 hardware.png
+vendor/
+**/Data/
+*.zip
+sensor-preview.png

@@ -16,6 +16,15 @@ class Tests
     static void Main(string[] args)
     {
         var app = new Application();
+        if (args.Contains("--portable-check"))
+        {
+            Check(Engine.Portable && Engine.Data == Path.Combine(AppContext.BaseDirectory, "Data"), "portable data");
+            var path = Engine.Locate()!;
+            Check(Engine.SavePath(path) == "TM5" && Engine.RestorePath("TM5") == path, "relative TM5 folder");
+            Engine.Check(path, 0);
+            Check(Engine.RestorePath("missing") == path, "moved fallback");
+            return;
+        }
         if (args.Contains("--stub"))
         {
             app.Run(new Window { Title = "TM5 Studio test stub", Width = 180, Height = 80, ShowActivated = false });
@@ -86,6 +95,25 @@ class Tests
             details.UpdateLayout();
             Save(details, "hardware.png");
             details.Close();
+        }
+        var sensors = new SensorWindow();
+        string? cpu = null;
+        sensors.Package += text => cpu = text;
+        sensors.Show();
+        sensors.UpdateRows([new Reading("cpu", "Test", "CPU Package", "°C", 42)]);
+        Check(cpu != null && cpu.Contains("42"), "CPU package shown");
+        sensors.UpdateRows([]);
+        Check(cpu == "", "missing sensor cleared");
+        sensors.Close();
+        if (args.Contains("--sensor-preview"))
+        {
+            var viewer = new SensorWindow();
+            viewer.Show();
+            foreach (var path in args.SkipWhile(x => x != "--sensor-preview").Skip(1))
+                viewer.UpdateRows(System.Text.Json.JsonSerializer.Deserialize<Reading[]>(File.ReadAllText(path))!);
+            viewer.UpdateLayout();
+            Save(viewer, "sensor-preview.png");
+            viewer.Close();
         }
         Save(window, "preview.png");
         Check(((Button)window.FindName("Action")).IsEnabled == (source != null) && ((Dashboard)window.DataContext).Free != "—", "dashboard ready");

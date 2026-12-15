@@ -1,0 +1,17 @@
+<Window x:Class="Studio.SensorWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Датчики · TM5 Studio" Width="870" Height="640" MinWidth="780" MinHeight="460" Background="#0C1119" Foreground="#F2F6FB" FontFamily="Segoe UI" FontSize="14" WindowStartupLocation="CenterOwner">
+ <Border Background="#0C1119" Padding="24">
+  <DockPanel>
+   <DockPanel DockPanel.Dock="Top">
+    <Button DockPanel.Dock="Right" Name="Connect" Padding="18,9" Background="#53E4BA" Foreground="#102320" FontWeight="SemiBold" Click="Toggle" Content="Включить опрос"/>
+    <TextBlock Text="Датчики" FontSize="23" FontWeight="SemiBold"/>
+   </DockPanel>
+   <TextBlock DockPanel.Dock="Top" x:Name="Hint" Margin="0,10,0,14" Foreground="#B4C4D8" TextWrapping="Wrap"/>
+   <TextBlock DockPanel.Dock="Bottom" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="#A0B0C4" Text="Графики температур за 60 с. Минимум, среднее и максимум за текущий опрос. Закрытие окна останавливает опрос."/>
+   <Grid DockPanel.Dock="Top" Margin="12,0,32,8" TextElement.Foreground="#A0B0C4">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="2.5*"/><ColumnDefinition Width="1.25*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <TextBlock Text="Устройство и датчик"/><TextBlock Grid.Column="1" Text="График"/><TextBlock Grid.Column="2" TextAlignment="Right" Text="Сейчас"/><TextBlock Grid.Column="3" TextAlignment="Right" Text="Мин."/><TextBlock Grid.Column="4" TextAlignment="Right" Text="Среднее"/><TextBlock Grid.Column="5" TextAlignment="Right" Text="Макс."/>
+   </Grid>
+   <ScrollViewer VerticalScrollBarVisibility="Visible"><StackPanel x:Name="Rows"/></ScrollViewer>
+  </DockPanel>
+ </Border>
+</Window>

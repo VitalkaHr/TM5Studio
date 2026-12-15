@@ -9,6 +9,7 @@ public class Trend : FrameworkElement
     double now;
     public bool HasData => history.Peak.HasValue;
     public Brush Ink { get; set; } = Brushes.White;
+    public double Ceiling {get;set;}=100;
     public bool AutoScale { get; set; }
     public string Update(double time, double? value)
     {
@@ -22,7 +23,7 @@ public class Trend : FrameworkElement
         var width = ActualWidth;
         var height = ActualHeight - 5;
         if (width <= 0 || height <= 0) return;
-        var max = AutoScale ? Math.Max(1, history.Peak ?? 0) : 100;
+        var max = AutoScale ? Math.Max(1, history.Peak ?? 0) : Ceiling;
         var grid = new Pen(new SolidColorBrush(Color.FromArgb(25, 190, 210, 240)), 1);
         for (int i = 0; i <= 2; i++)
         {
