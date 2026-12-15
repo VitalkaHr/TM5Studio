@@ -1,0 +1,38 @@
+<Window x:Class="Studio.MemCoreWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="MemCore · TM5 Studio" Width="542" Height="465" WindowStartupLocation="CenterOwner"
+ Background="#0C1119" Foreground="#F1F5FC" FontFamily="Segoe UI" FontSize="14">
+ <Border Padding="24,20">
+ <StackPanel>
+  <DockPanel>
+   <TextBlock Text="ПРОТОТИП" DockPanel.Dock="Right" Foreground="#FFD18B" VerticalAlignment="Center"/>
+   <TextBlock Text="MemCore Engine" FontSize="23" FontWeight="SemiBold"/>
+  </DockPanel>
+  <TextBlock Text="Проверка выделенного буфера в Windows. Остальная память не проверяется." TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,16"/>
+  <UniformGrid Columns="2" x:Name="Options">
+   <StackPanel Margin="0,0,8,0">
+    <TextBlock Text="Объём, МиБ" Margin="0,0,0,5"/>
+    <ComboBox x:Name="Memory" Height="32" VerticalContentAlignment="Center"/>
+   </StackPanel>
+   <StackPanel Margin="8,0,0,0">
+    <TextBlock Text="Проходы" Margin="0,0,0,5"/>
+    <ComboBox x:Name="Passes" Height="32" VerticalContentAlignment="Center"/>
+   </StackPanel>
+  </UniformGrid>
+  <Border Background="#161F2D" CornerRadius="10" Padding="16" Margin="0,18,0,16">
+   <StackPanel>
+    <DockPanel>
+     <TextBlock x:Name="Percent" Text="0 %" DockPanel.Dock="Right" Foreground="#67E1BF"/>
+     <TextBlock x:Name="Stage" Text="Готов к запуску" FontWeight="SemiBold"/>
+    </DockPanel>
+    <ProgressBar x:Name="Bar" Height="6" Margin="0,12" Foreground="#67E1BF" Background="#314052" BorderThickness="0"/>
+    <TextBlock x:Name="Details" Foreground="#C3CFE0" TextWrapping="Wrap" MinHeight="64"
+     Text="За проход движок записывает и сверяет три шаблона. При первом несовпадении проверка остановится."/>
+   </StackPanel>
+  </Border>
+  <Button x:Name="RunButton" Content="Запустить" Click="Toggle" HorizontalAlignment="Right"
+    Background="#67E1BF" Foreground="#102A28" FontWeight="SemiBold" Width="124" Height="36"/>
+ </StackPanel>
+ </Border>
+</Window>

@@ -57,6 +57,43 @@ partial class Tests
             StubWindow(app);
             return;
         }
+        if (args.Contains("--memcore-smoke"))
+        {
+            var dialog = new MemCoreWindow();
+            dialog.Show();
+            dialog.UpdateLayout();
+            Directory.CreateDirectory("research/memcore");
+            Save(dialog, "research/memcore/window.png");
+            var corner = dialog.RunButton.TranslatePoint(new Point(dialog.RunButton.ActualWidth,
+                dialog.RunButton.ActualHeight), (FrameworkElement)dialog.Content);
+            var viewport = (ScrollViewer)dialog.Content;
+            Check(corner.X <= viewport.ExtentWidth && corner.Y <= viewport.ExtentHeight,
+                "MemCore controls inside content");
+            Check(dialog.Memory.SelectedItem.Equals(64) && dialog.Passes.SelectedItem.Equals(1)
+                && dialog.Options.IsEnabled, "MemCore idle defaults");
+            dialog.Memory.SelectedIndex = 0;
+            dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var watch = Stopwatch.StartNew();
+            while (!dialog.Options.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                Thread.Sleep(5);
+            }
+            Check(dialog.Bar.Value == 100 && dialog.Stage.Text == "Завершено" &&
+                dialog.Options.IsEnabled, "MemCore 1 MiB " + dialog.Details.Text);
+            dialog.Passes.SelectedIndex = 19;
+            dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            watch.Restart();
+            while (!dialog.Options.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                Thread.Sleep(5);
+            }
+            Check(dialog.Stage.Text == "Остановлено" && dialog.Options.IsEnabled, "MemCore stop");
+            dialog.Close();
+            return;
+        }
         CheckPlans();
         CheckProfiles();
         if (args.Contains("--overview-preview"))
@@ -165,6 +202,12 @@ partial class Tests
         CheckLayout(window, false);
         CheckRename();
         CheckRunHistory();
+        Check(MemCoreWindow.Finish(0, "passed", false).Title == "Сбой движка" &&
+            MemCoreWindow.Finish(0, "", true).Title == "Сбой движка" &&
+            MemCoreWindow.Finish(1, "passed", true).Title == "Сбой движка", "MemCore incomplete session");
+        Check(MemCoreWindow.Finish(1, "mismatch 2 1 136 ABC ABD", false).Detail.Contains("0xABD") &&
+            MemCoreWindow.Finish(2, "stopped", false).Title == "Остановлено" &&
+            MemCoreWindow.Finish(3, "memory", false).Title == "Недостаточно памяти", "MemCore results");
         CheckDiagnostics(args.Contains("--history-preview"));
         CheckRecovery();
         CheckBackground();

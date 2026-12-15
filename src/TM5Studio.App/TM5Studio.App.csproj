@@ -2,6 +2,7 @@
   <PropertyGroup><ApplicationManifest>app.manifest</ApplicationManifest><UseWPF>true</UseWPF><OutputType>WinExe</OutputType><AssemblyName>TM5Studio</AssemblyName></PropertyGroup>
   <ItemGroup><ProjectReference Include="../TM5Studio.Engine/TM5Studio.Engine.csproj"/></ItemGroup>
   <ItemGroup>
+    <Content Include="../MemCore/bin/MemCore.exe" Condition="Exists('../MemCore/bin/MemCore.exe')" Link="MemCore.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always"/>
     <Reference Include="../../vendor/*.dll" Exclude="../../vendor/*MonoPosixHelper.dll" />
     <Content Include="../../vendor/*MonoPosixHelper.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>

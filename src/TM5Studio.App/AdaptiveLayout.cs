@@ -12,6 +12,8 @@ public partial class MainWindow
         NavigationWidth.Width = new GridLength(rail);
         Rail.Margin = icons ? new Thickness(7, 7, 7, 7) : new Thickness(9, 18, 9, 18);
         Navigation.Tag = icons ? "icons" : "full";
+        foreach (Button button in Navigation.Children)
+            button.Height = height < 390 ? 34 : 40;
         Product.Visibility = VersionTag.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
         Logo.ToolTip = "TM5 Studio " + VersionTag.Text;
         width -= rail;
