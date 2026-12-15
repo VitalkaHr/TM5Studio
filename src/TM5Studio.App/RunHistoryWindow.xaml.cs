@@ -11,6 +11,7 @@ public partial class RunHistoryWindow : Window
     {
         folder = runsFolder;
         InitializeComponent();
+        Closed += (_, _) => loading?.Cancel();
         Reload();
     }
 
@@ -18,6 +19,7 @@ public partial class RunHistoryWindow : Window
     {
         Result.Passed => "Пройдено",
         Result.Completed => "Завершено",
+        Result.Interrupted => "Тест прерван аварийно",
         Result.Stopped => "Остановлено",
         Result.Fault => "Ошибка TM5",
         Result.Errors => "Ошибки памяти",
@@ -32,20 +34,39 @@ public partial class RunHistoryWindow : Window
 
     void Refresh(object sender, RoutedEventArgs e) => Reload();
 
+    CancellationTokenSource? loading;
+    public Task Loading { get; private set; } = Task.CompletedTask;
     public void Reload()
     {
+        loading?.Cancel();
+        loading = new CancellationTokenSource();
+        Loading = ReloadAsync(loading);
+    }
+
+    async Task ReloadAsync(CancellationTokenSource request)
+    {
+        Empty.Text = "Загрузка истории…";
+        var token = request.Token;
         var selected = (Runs.SelectedItem as Row)?.Run.Id;
         try
         {
-            var rows = RunHistory.Load(folder).Select(run => new Row(run)).ToArray();
+            var rows = await Task.Run(() => RunHistory.Load(folder, token).Select(run => new Row(run)).ToArray(), token);
+            if (token.IsCancellationRequested) return;
             Runs.ItemsSource = rows;
             Runs.SelectedItem = rows.FirstOrDefault(row => row.Run.Id == selected) ?? rows.FirstOrDefault();
             Empty.Text = "Пока нет сохранённых сеансов.\nИстория появится после завершения или остановки теста.";
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            if (token.IsCancellationRequested) return;
             Runs.ItemsSource = null;
             Empty.Text = "Не удалось открыть историю сеансов.";
+        }
+        finally
+        {
+            if (loading == request) loading = null;
+            request.Dispose();
         }
     }
 
@@ -56,6 +77,7 @@ public partial class RunHistoryWindow : Window
         Detail.Visibility = run == null ? Visibility.Collapsed : Visibility.Visible;
         if (run == null) return;
         Summary.Text = $"{ResultLabel(run.Result)} · {run.Profile}";
+        if (run.Result == Result.Interrupted) Summary.Text += " · данные до последнего автосохранения";
         CpuTitle.Text = run.MaxCpuCelsius is double cpu ? $"CPU Package · 0–150 °C · максимум {cpu:F1} °C" : "CPU Package · нет данных датчика";
         RamTitle.Text = run.MaxRamPercent is double ram ? $"ОЗУ системы · 0–100 % · максимум {ram:F1} %" : "ОЗУ системы · нет данных";
         EndTime.Text = TimeSpan.FromSeconds(Math.Clamp(run.DurationSeconds, 0, TimeSpan.FromDays(365).TotalSeconds)).ToString(@"hh\:mm\:ss");

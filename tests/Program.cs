@@ -15,7 +15,19 @@ class Tests
     [STAThread]
     static void Main(string[] args)
     {
+        if (args is ["--checkpoint-stub", var folder])
+        {
+            var id = Guid.Parse(Path.GetFileName(folder));
+            var capture = new RunCapture(id, DateTimeOffset.UtcNow, "Interrupted");
+            capture.Observe(0, 76, 80);
+            var checkpoint = new RunCheckpoint(folder);
+            checkpoint.Tick(capture, 0);
+            checkpoint.PendingWrite.GetAwaiter().GetResult();
+            if (checkpoint.Error != null) throw new IOException(checkpoint.Error);
+            Environment.Exit(0); // No final save, the OS releases the marker.
+        }
         var app = new Application();
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
         if (args.Contains("--portable-check"))
         {
             Check(Engine.Portable && Engine.Data == Path.Combine(AppContext.BaseDirectory, "Data"), "portable data");
@@ -118,6 +130,7 @@ class Tests
         window.Show();
         window.UpdateLayout();
         CheckRunHistory();
+        CheckRecovery();
         if (args.Contains("--live"))
         {
             var frame = new System.Windows.Threading.DispatcherFrame();
@@ -169,6 +182,67 @@ class Tests
         Check(temperatureGraph.IsVisible && temperatureGraph.HasData, "main window temperature chart");
         window.Close();
     }
+    static void CheckRecovery()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "TM5Studio-Recovery-" + Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        var folder = Path.Combine(root, id.ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var capture = new RunCapture(id, DateTimeOffset.UtcNow, "Demo");
+            for (var i = 0; i <= 8000; i++)
+                capture.Observe(i, i == 1 ? 90 : i == 3 ? 32 : 50, i == 5 ? 99 : i == 7 ? 1 : 60);
+            var run = capture.Finish(8001, Result.Stopped);
+            Check(run.Samples.Length <= RunCapture.SampleLimit &&
+                run.Samples.Max(p => p.CpuCelsius) == 90 && run.Samples.Min(p => p.CpuCelsius) == 32 &&
+                run.Samples.Max(p => p.RamPercent) == 99 && run.Samples.Min(p => p.RamPercent) == 1,
+                "independent CPU and RAM extrema remain on chart");
+            for (int i = 1; i <= 14400; i++)
+                capture.Observe(8000 + i / 2d, 40 + i % 33, 50 + i % 47);
+            var longRun = capture.Finish(15200, Result.Completed);
+            Check(longRun.SampleIntervalSeconds <= 64 && longRun.Samples.Length <= RunCapture.SampleLimit &&
+                longRun.Samples.Any(p => p.Second == 1 && p.CpuCelsius == 90) &&
+                longRun.Samples[^1].Second == 15200, "repeated compaction keeps timeline resolution");
+            var checkpoints = new RunCheckpoint(folder);
+            var shortRun = new RunCapture(id, DateTimeOffset.UtcNow, "Demo");
+            shortRun.Observe(0, 50, 80);
+            foreach (int time in new[] { 0, 29, 30 })
+            {
+                checkpoints.Tick(shortRun, time);
+                checkpoints.PendingWrite.GetAwaiter().GetResult();
+                var json = File.ReadAllText(Path.Combine(folder, "telemetry.pending.json"));
+                Check(System.Text.Json.JsonSerializer.Deserialize<RunRecord>(json)!.DurationSeconds == (time < 30 ? 0 : 30)
+                    && RunHistory.Load(root).Count == 0, "active checkpoint hidden at " + time);
+            }
+            checkpoints.CompleteAsync(shortRun.Finish(31, Result.Stopped)).GetAwaiter().GetResult();
+            Check(RunHistory.Load(root).Single().Result == Result.Stopped &&
+                !File.Exists(Path.Combine(folder, "telemetry.pending.json")), "normal stop replaces checkpoint");
+            var other = Path.Combine(root, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(other);
+            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("--checkpoint-stub");
+            start.ArgumentList.Add(other);
+            using var child = Process.Start(start)!;
+            Check(child.WaitForExit(15000) && child.ExitCode == 0 &&
+                RunHistory.Load(root).Any(r => r.Result == Result.Interrupted && r.MaxCpuCelsius == 76),
+                "recover checkpoint after writer process exits");
+            foreach (var bad in new[] { run with { MaxCpuCelsius = -20 }, run with { MaxRamPercent = 101 },
+                run with { DurationSeconds = -1 }, run with { Result = (Result)999 },
+                run with { Samples = [new(2, 40, 50), new(1, 41, 52)] },
+                run with { Samples = [new(1, 100, 50)] } })
+            {
+                RunHistory.Save(folder, bad);
+                Check(RunHistory.Load(root).Single().Result == Result.Interrupted, "invalid telemetry skipped");
+            }
+            RunHistory.Save(folder, run);
+            var file = Path.Combine(folder, "telemetry.json");
+            File.WriteAllText(file, File.ReadAllText(file).Replace("\"DurationSeconds\":8001", "\"DurationSeconds\":1e500"));
+            Check(RunHistory.Load(root).Count == 1, "reject infinite duration");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     static void CheckRunHistory()
     {
         var root = Path.Combine(Path.GetTempPath(), "TM5Studio-History-" + Guid.NewGuid().ToString("N"));
@@ -204,6 +278,12 @@ class Tests
                 "history round trip, ordering, legacy and corrupt run directories");
             var viewer = new RunHistoryWindow(root);
             viewer.Show();
+            viewer.Reload();
+            var operation = viewer.Loading;
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            operation.ContinueWith(_ => viewer.Dispatcher.BeginInvoke(() => frame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            operation.GetAwaiter().GetResult();
             viewer.UpdateLayout();
             Check(((ListBox)viewer.FindName("Runs")).Items.Count == 2 &&
                 ((RunChart)viewer.FindName("CpuChart")).IsVisible &&

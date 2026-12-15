@@ -58,6 +58,8 @@ public partial class MainWindow : Window
     SensorWindow? sensors;
     double? package;
     RunCapture? capture;
+    RunCheckpoint? checkpoint;
+    bool checkpointWarning;
     bool sessionTemperatureObserved;
     double? lastPeak;
     RunHistoryWindow? historyWindow;
@@ -87,7 +89,7 @@ public partial class MainWindow : Window
             if (capture != null && vm.Clock.IsRunning)
             {
                 sessionTemperatureObserved = true;
-                capture.ObserveTemperature(value);
+                capture.Observe(vm.Clock.Elapsed.TotalSeconds, value, vm.Measure() * 100);
             }
             UpdateTemperature();
         };
@@ -186,8 +188,18 @@ public partial class MainWindow : Window
         CpuValue.Text = cpu is double load ? $"{load:F0} %" : "—";
         TempValue.Text = package is double current ? $"{current:F0} °C" : "—";
         TempGraph.Update(now, package);
-        if (vm.Clock.IsRunning)
-            capture?.Observe(vm.Clock.Elapsed.TotalSeconds, sessionTemperatureObserved ? package : null, ram * 100);
+        if (vm.Clock.IsRunning && capture != null && checkpoint != null)
+        {
+            var elapsed = vm.Clock.Elapsed.TotalSeconds;
+            capture.Observe(elapsed, sessionTemperatureObserved ? package : null, ram * 100);
+            checkpoint.Tick(capture, elapsed);
+            if (!checkpointWarning && checkpoint.Error is string error)
+            {
+                checkpointWarning = true;
+                MessageBox.Show(this, "Не удалось сохранить промежуточные показания. Тест продолжается.\\n" + error,
+                    "TM5 Studio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
         ShowTemperaturePeak();
         CpuDetail.Text = info.Processor.Replace("(R)", "").Replace("(TM)", "");
         CpuDetail.ToolTip = info.Processor + " · " + info.Cores;
@@ -199,7 +211,7 @@ public partial class MainWindow : Window
         PagesDetail.Text = "Графики и пики за 60 с";
         PagesPeak.Text = "Пик  " + PagesGraph.Update(now, pages);
         if (lastUpdate.IsRunning && lastUpdate.Elapsed.TotalSeconds > 3) DisplayProgress(null);
-        if (!vm.Idle) Read(false);
+        if (!vm.Idle && vm.Clock.IsRunning) Read(false);
         vm.Refresh();
     }
     void ShowTemperaturePeak()
@@ -344,6 +356,9 @@ public partial class MainWindow : Window
                 sessionTemperatureObserved = false;
                 capture = new RunCapture(id, DateTimeOffset.UtcNow, Profile.SelectedItem!.ToString()!);
                 capture.Observe(0, null, vm.Measure() * 100);
+                checkpointWarning = false;
+                checkpoint = new RunCheckpoint(Engine.Folder(id));
+                checkpoint.Tick(capture, 0);
                 ShowTemperaturePeak();
                 await host.WaitForExitAsync();
                 vm.Clock.Stop();
@@ -365,12 +380,13 @@ public partial class MainWindow : Window
         finally
         {
             vm.Clock.Stop();
-            if (capture is { } recorded && saveRun)
+            if (capture is { } recorded && checkpoint != null)
             {
-                lastPeak = recorded.MaxCpuCelsius;
+                Action.IsEnabled = false;
+                if (saveRun) lastPeak = recorded.MaxCpuCelsius;
                 try
                 {
-                    RunHistory.Save(Engine.Folder(id), recorded.Finish(vm.Clock.Elapsed.TotalSeconds, finalResult));
+                    await checkpoint.CompleteAsync(saveRun ? recorded.Finish(vm.Clock.Elapsed.TotalSeconds, finalResult) : null);
                     historyWindow?.Reload();
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -378,6 +394,7 @@ public partial class MainWindow : Window
                     ConsoleBox.AppendText("\nИсторию показаний сохранить не удалось: " + ex.Message);
                 }
             }
+            checkpoint = null;
             capture = null;
             ShowTemperaturePeak();
             ShowOriginal.IsEnabled = false;

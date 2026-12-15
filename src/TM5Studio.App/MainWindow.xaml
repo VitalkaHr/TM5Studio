@@ -48,7 +48,7 @@
     <Path Stroke="{StaticResource mint}" StrokeThickness="2.4" Data="M0 12 H5 L9 2 L14 20 L18 9 L21 12 H26" HorizontalAlignment="Center" VerticalAlignment="Center"/>
    </Border>
    <TextBlock Text="TM5 Studio" FontSize="23" FontWeight="SemiBold" Margin="12,0" VerticalAlignment="Center"/>
-   <TextBlock x:Name="VersionTag" Text="v0.2.6" Style="{StaticResource label}" VerticalAlignment="Center"/>
+   <TextBlock x:Name="VersionTag" Text="v0.2.6.1" Style="{StaticResource label}" VerticalAlignment="Center"/>
    <Button Content="Система" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowHardware"/>
    <Button Content="Датчики" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowSensors"/>
    <Button Content="История" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowHistory"/>

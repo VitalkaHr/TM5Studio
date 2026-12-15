@@ -2,7 +2,7 @@ namespace Studio;
 
 using System.Text.RegularExpressions;
 
-public enum Result { Waiting, Running, Passed, Stopped, Fault, Errors, Unknown, Completed }
+public enum Result { Waiting, Running, Passed, Stopped, Fault, Errors, Unknown, Completed, Interrupted }
 
 public static class Journal
 {

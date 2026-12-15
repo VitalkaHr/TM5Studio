@@ -22,20 +22,37 @@ public sealed class RunCapture(Guid id, DateTimeOffset started, string profile)
 
     public void Observe(double second, double? temperature, double? ramPercent)
     {
-        if (!double.IsFinite(second) || second < 0) return;
+        if (!double.IsFinite(second) || second < 0 || (samples.Count > 0 && second < samples[^1].Second)) return;
         if (temperature is not (> 0 and < 150)) temperature = null;
         if (ramPercent is not (>= 0 and <= 100)) ramPercent = null;
         ObserveTemperature(temperature);
         if (ramPercent is double ram) MaxRamPercent = Math.Max(MaxRamPercent ?? ram, ram);
-        if (samples.Count > 0 && second - samples[^1].Second < interval - 0.1) return;
-        if (samples.Count >= SampleLimit)
-        {
-            for (int i = 1; i < samples.Count / 2; i++) samples[i] = samples[i * 2];
-            samples.RemoveRange(SampleLimit / 2, SampleLimit / 2);
-            interval *= 2;
-            if (second - samples[^1].Second < interval - 0.1) return;
-        }
         samples.Add(new(second, temperature, ramPercent));
+        if (samples.Count > SampleLimit) Compact();
+    }
+
+    // Retain original timestamps and independent extrema for both series.
+    void Compact()
+    {
+        var source = samples.ToArray();
+        // Try the previous bucket width first as only the latest data is unsummarized.
+        while (true)
+        {
+            samples.Clear();
+            foreach (var group in source.GroupBy(p => Math.Floor(p.Second / interval)))
+            {
+                var cpu = group.Where(p => p.CpuCelsius.HasValue);
+                var ram = group.Where(p => p.RamPercent.HasValue);
+                RunPoint?[] points = [group.First(), group.Last(),
+                    cpu.MinBy(p => p.CpuCelsius), cpu.MaxBy(p => p.CpuCelsius),
+                    ram.MinBy(p => p.RamPercent), ram.MaxBy(p => p.RamPercent),
+                    group.FirstOrDefault(p => p.CpuCelsius == null),
+                    group.FirstOrDefault(p => p.RamPercent == null)];
+                samples.AddRange(points.OfType<RunPoint>().Distinct().OrderBy(p => p.Second));
+            }
+            if (samples.Count <= SampleLimit * 3 / 4) return;
+            interval *= 2;
+        }
     }
 
     public RunRecord Finish(double duration, Result result) =>
@@ -49,28 +66,67 @@ public static class RunHistory
     public static void Save(string folder, RunRecord run)
     {
         Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, FileName);
+        Write(Path.Combine(folder, FileName), run);
+    }
+
+    internal static void Write(string path, RunRecord run)
+    {
         var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(run));
+        using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(output, run);
+            output.Flush(flushToDisk: true);
+        }
         File.Move(temp, path, overwrite: true);
     }
 
-    public static IReadOnlyList<RunRecord> Load(string runsFolder)
+    static bool Valid(RunRecord run)
+    {
+        if (run.Samples is not { Length: > 0 and <= RunCapture.SampleLimit } ||
+            string.IsNullOrWhiteSpace(run.Profile) || run.Started == default || !Enum.IsDefined(run.Result) ||
+            !double.IsFinite(run.SampleIntervalSeconds) || run.SampleIntervalSeconds < 1 ||
+            !double.IsFinite(run.DurationSeconds) || run.DurationSeconds < 0 ||
+            run.DurationSeconds > TimeSpan.FromDays(365).TotalSeconds ||
+            run.MaxCpuCelsius is not (null or > 0 and < 150) ||
+            run.MaxRamPercent is not (null or >= 0 and <= 100)) return false;
+        double previous = 0;
+        foreach (var point in run.Samples)
+        {
+            if (point == null || !double.IsFinite(point.Second) || point.Second < previous ||
+                point.Second > run.DurationSeconds ||
+                point.CpuCelsius is double cpu && !(cpu > 0 && cpu <= run.MaxCpuCelsius) ||
+                point.RamPercent is double ram && !(ram >= 0 && ram <= run.MaxRamPercent)) return false;
+            previous = point.Second;
+        }
+        return true;
+    }
+
+    public static IReadOnlyList<RunRecord> Load(string runsFolder) => Load(runsFolder, CancellationToken.None);
+
+    public static IReadOnlyList<RunRecord> Load(string runsFolder, CancellationToken token)
     {
         if (!Directory.Exists(runsFolder)) return [];
         List<RunRecord> runs = [];
         foreach (var folder in Directory.EnumerateDirectories(runsFolder))
         {
+            token.ThrowIfCancellationRequested();
             if (!Guid.TryParseExact(Path.GetFileName(folder), "N", out var id)) continue;
             try
             {
                 var path = Path.Combine(folder, FileName);
+                bool pending = !File.Exists(path);
+                if (pending) path = Path.Combine(folder, RunCheckpoint.Pending);
                 if (!File.Exists(path) || new FileInfo(path).Length > 1024 * 1024) continue;
-                using var input = File.OpenRead(path);
-                if (JsonSerializer.Deserialize<RunRecord>(input) is { } run && run.Id == id &&
-                    run.Samples is { Length: <= RunCapture.SampleLimit } && run.Samples.All(p => p != null) &&
-                    run.Profile != null && run.SampleIntervalSeconds >= 1 && run.DurationSeconds >= 0)
-                    runs.Add(run);
+                // The writer holds this file exclusively. A crash releases the handle.
+                using var lease = pending ? File.Open(Path.Combine(folder, RunCheckpoint.Marker),
+                    FileMode.Open, FileAccess.Read, FileShare.Read) : null;
+                if (pending && File.Exists(Path.Combine(folder, FileName))) continue;
+                using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (JsonSerializer.Deserialize<RunRecord>(input) is { } run && run.Id == id && Valid(run))
+                {
+                    if (!pending) runs.Add(run);
+                    else if (run.Result == Result.Running) runs.Add(run with { Result = Result.Interrupted });
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
             { /* An incomplete or older run does not hide the rest of the history. */ }
