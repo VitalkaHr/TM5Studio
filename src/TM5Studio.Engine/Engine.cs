@@ -95,7 +95,12 @@ public static class Engine
                 $"Config File=\"{Profiles[profile]}.cfg\" Minutes={minutes} Cores=0")
             { WorkingDirectory = run, UseShellExecute = false };
             using var process = Process.Start(info)!;
-            Watch(process, stop);
+            using var cancel = new CancellationTokenSource();
+            var token = cancel.Token;
+            var pid = process.Id;
+            _ = Task.Run(() => ProgressFeed.Publish(id, pid, token));
+            try { Watch(process, stop); }
+            finally { cancel.Cancel(); }
             return process.ExitCode == 0 ? 0 : 4;
         }
         catch (Exception) { return 2; }

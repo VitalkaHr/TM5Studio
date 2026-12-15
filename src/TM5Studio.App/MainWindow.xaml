@@ -48,7 +48,7 @@
     <Path Stroke="{StaticResource mint}" StrokeThickness="2.4" Data="M0 12 H5 L9 2 L14 20 L18 9 L21 12 H26" HorizontalAlignment="Center" VerticalAlignment="Center"/>
    </Border>
    <TextBlock Text="TM5 Studio" FontSize="23" FontWeight="SemiBold" Margin="12,0" VerticalAlignment="Center"/>
-   <TextBlock x:Name="VersionTag" Text="v0.2.3" Style="{StaticResource label}" VerticalAlignment="Center"/>
+   <TextBlock x:Name="VersionTag" Text="v0.2.4" Style="{StaticResource label}" VerticalAlignment="Center"/>
    <Button Content="Система" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowHardware"/>
    <Button Content="Датчики" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowSensors"/>
    <Button Content="Выбрать папку TM5" HorizontalAlignment="Right" Click="Choose" IsEnabled="{Binding Idle}"/>
@@ -100,7 +100,14 @@
       <TextBlock Text="{Binding Elapsed}" FontFamily="Consolas" FontSize="29" VerticalAlignment="Center"/>
       <TextBlock x:Name="Status" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource mint}"/>
      </DockPanel>
-     <Border DockPanel.Dock="Top" Height="1" Background="#2A374A"/>
+     <Border DockPanel.Dock="Top" Background="#0F1621" CornerRadius="8" Padding="14,9" ToolTip="Показания окна TM5. Прочерк означает отсутствие данных. После окончания минимального времени TM5 может продолжить цикл.">
+      <UniformGrid Rows="1">
+       <StackPanel><TextBlock Text="Цикл" Style="{StaticResource label}"/><TextBlock x:Name="CycleValue" Text="—" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+       <StackPanel ToolTip="Позиция в последовательности тестов текущего цикла"><TextBlock Text="Тест" Style="{StaticResource label}"/><TextBlock x:Name="StepValue" Text="—" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+       <StackPanel><TextBlock Text="Ошибки" Style="{StaticResource label}"/><TextBlock x:Name="ErrorValue" Text="—" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+       <StackPanel><TextBlock Text="Осталось" Style="{StaticResource label}"/><TextBlock x:Name="TimeValue" Text="—" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+      </UniformGrid>
+     </Border>
      <DockPanel DockPanel.Dock="Top" Margin="0,12,0,10">
       <TextBlock Text="Журнал событий" Style="{StaticResource label}" VerticalAlignment="Center"/>
       <Button HorizontalAlignment="Right" Content="Открыть папку" Click="Open" Padding="10,5" FontSize="12" x:Name="Logs"/>

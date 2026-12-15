@@ -123,6 +123,20 @@ public partial class MainWindow : Window
         };
     }
 
+    readonly Stopwatch lastUpdate = new();
+    bool observedErrors;
+    void DisplayProgress(TestProgress? progress)
+    {
+        CycleValue.Text = progress?.Cycle?.ToString() ?? "—";
+        StepValue.Text = progress?.Position ?? "—";
+        ErrorValue.Text = progress?.Errors?.ToString() ?? "—";
+        TimeValue.Text = progress?.Remaining ?? "—";
+        ErrorValue.Foreground = progress?.Errors > 0 ? Brushes.Salmon : Foreground;
+        if (progress?.Errors > 0) observedErrors = true;
+        if (progress == null) lastUpdate.Reset();
+        else lastUpdate.Restart();
+    }
+
     void Tick()
     {
         var now = uptime.Elapsed.TotalSeconds;
@@ -138,6 +152,7 @@ public partial class MainWindow : Window
         PagesValue.Text = pages?.ToString("N0") ?? "—";
         PagesDetail.Text = "Графики и пики за 60 с";
         PagesPeak.Text = "Пик  " + PagesGraph.Update(now, pages);
+        if (lastUpdate.IsRunning && lastUpdate.Elapsed.TotalSeconds > 3) DisplayProgress(null);
         if (!vm.Idle) Read(false);
         vm.Refresh();
     }
@@ -197,6 +212,7 @@ public partial class MainWindow : Window
             if (ended) ConsoleBox.Text = "Журнал недоступен. Результат не подтверждён.";
         }
         var result = Journal.Read(log, ended, stopping, File.Exists(Path.Combine(Engine.Folder(id), "Crash.log")));
+        if (observedErrors && result != Result.Fault) result = Result.Errors;
         if (ended && exit != 0)
         {
             ConsoleBox.AppendText("\n" + (exit == 3 ? "Запуск отменён или TM5 уже работает." : "Проверьте файлы TM5 и права доступа. Код запуска " + exit));
@@ -227,6 +243,8 @@ public partial class MainWindow : Window
             File.WriteAllText(settings + ".tmp", JsonSerializer.Serialize(new Preferences(Engine.SavePath(vm.Location), Profile.SelectedIndex, Duration.SelectedIndex, Mode.SelectedIndex)));
             File.Move(settings + ".tmp", settings, true);
             id = Guid.NewGuid();
+            observedErrors = false;
+            DisplayProgress(null);
             stop = new EventWaitHandle(false, EventResetMode.ManualReset, Engine.Signal(id));
             vm.Idle = false;
             stopping = false;
@@ -240,10 +258,21 @@ public partial class MainWindow : Window
             var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
             foreach (var arg in new[] { "--host", id.ToString("N"), Profile.SelectedIndex.ToString(), Engine.Minutes[Duration.SelectedIndex].ToString(), Mode.SelectedIndex == 0 ? "10" : "9", vm.Location })
                 info.ArgumentList.Add(arg);
-            using var host = Process.Start(info)!;
-            vm.Clock.Restart();
-            await host.WaitForExitAsync();
-            Read(true, host.ExitCode);
+            using var cancel = new CancellationTokenSource();
+            var feed = ProgressFeed.Receive(id, DisplayProgress, cancel.Token);
+            try
+            {
+                using var host = Process.Start(info)!;
+                vm.Clock.Restart();
+                await host.WaitForExitAsync();
+                Read(true, host.ExitCode);
+            }
+            finally
+            {
+                cancel.Cancel();
+                await feed;
+                DisplayProgress(null);
+            }
         }
         catch (Exception ex)
         {

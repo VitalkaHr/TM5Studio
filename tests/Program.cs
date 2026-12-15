@@ -30,6 +30,31 @@ class Tests
             app.Run(new Window { Title = "TM5 Studio test stub", Width = 180, Height = 80, ShowActivated = false });
             return;
         }
+        var initial = TestProgress.Parse("1", "0 / 28", "0", "0:01:00");
+        Check(initial == new TestProgress(1,0,28,0,60), "TM5 initialization");
+        var sampleProgress = TestProgress.Parse("2", " 12 / 32 ", "3", "12:00:01");
+        Check(sampleProgress.Position=="12 / 32" && sampleProgress.Remaining=="12:00:01" &&
+            sampleProgress.Errors==3 && sampleProgress.Cycle==2, "step, cycle, errors and remaining");
+        Check(TestProgress.Parse("", "29/28", "unknown", "0:60:00") ==
+            new TestProgress(null,null,null,null,null), "invalid fields");
+        Check(TestProgress.Parse("1","1/28","","0:00:00").Remaining=="0:00:00","minimum reached");
+        Check(TestProgress.Parse("1", "2 / 28", "", "wrong") == new TestProgress(1,2,28,null,null), "partial snapshot");
+        Check(TestProgress.Parse("-1", "3 / 0", "-1", "0:00:60") == new TestProgress(null,null,null,null,null), "negative and invalid values");
+        Check(Task.Run(async () =>
+        {
+            using var timeout = new CancellationTokenSource(5000);
+            var id = Guid.NewGuid();
+            var snapshots = new List<TestProgress?>();
+            var feed = ProgressFeed.Receive(id, snapshots.Add, timeout.Token);
+            using (var pipe = new System.IO.Pipes.NamedPipeClientStream(".", "TM5Studio.Progress." + id.ToString("N"), System.IO.Pipes.PipeDirection.Out))
+            {
+                await pipe.ConnectAsync(timeout.Token);
+                using var writer = new StreamWriter(pipe);
+                await writer.WriteLineAsync(System.Text.Json.JsonSerializer.Serialize(sampleProgress));
+            }
+            await feed;
+            return snapshots.Count == 2 && snapshots[0] == sampleProgress && snapshots[1] == null;
+        }).GetAwaiter().GetResult(), "progress pipe clears on disconnect");
         Check(Journal.Read("", true) == Result.Unknown, "empty");
         Check(Journal.Read("0:00:00  Testing 1152 MB x 1", false) == Result.Running, "running");
         Check(Journal.Read("Тестирование прервано другим приложением", true) == Result.Stopped, "stop ru");
