@@ -16,6 +16,7 @@ public partial class SensorWindow : Window
     {
         this.monitor = monitor;
         InitializeComponent();
+        WindowFit.Attach(this, 685, 355);
         Hint.Text = (Sensors.PawnPresent() ? "PawnIO установлен. " : "PawnIO не найден. Часть датчиков может быть недоступна. ") +
             "Для опроса нужны права администратора. Драйверы не устанавливаются.";
         monitor.Changed += RefreshMonitor;

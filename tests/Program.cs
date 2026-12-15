@@ -48,6 +48,16 @@ partial class Tests
             StubWindow(app);
             return;
         }
+        CheckPlans();
+        if (args.Contains("--layout-only"))
+        {
+            var layout = new MainWindow();
+            layout.Show();
+            layout.UpdateLayout();
+            CheckLayout(layout, true);
+            layout.Close();
+            return;
+        }
         var defaults = System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!;
         Check(defaults.AutoMinimize && defaults.Sounds, "old preferences");
         var alerts = new SessionAlerts();
@@ -137,6 +147,7 @@ partial class Tests
         var window = new MainWindow();
         window.Show();
         window.UpdateLayout();
+        CheckLayout(window, false);
         CheckRunHistory();
         CheckDiagnostics(args.Contains("--history-preview"));
         CheckRecovery();

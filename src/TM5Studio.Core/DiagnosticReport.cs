@@ -47,6 +47,13 @@ public static class DiagnosticReport
         text.AppendLine($"Длительность: {Elapsed(run.DurationSeconds)}");
         text.AppendLine($"Профиль: {run.Profile}");
         text.AppendLine($"Результат: {result}");
+        if (run.Setup is { } setup)
+        {
+            text.AppendLine($"Цель, МиБ: {(setup.Target == 0 ? "TM5" : setup.Target)} · потоков: {(setup.Threads == 0 ? "авто" : setup.Threads)}");
+            if (setup.Actual is int actual) text.AppendLine($"Объём по журналу TM5: {actual} МиБ");
+            if (setup.Limit > 0) text.AppendLine($"Порог CPU: {setup.Limit} °C");
+            if (setup.Reason != GuardStop.None) text.AppendLine($"Запрошена остановка: {setup.ReasonText}");
+        }
         if (run.Result == Result.Interrupted) text.AppendLine("Данные до последнего автосохранения.");
         text.AppendLine(run.MaxCpuCelsius is double cpu ? $"Пик CPU: {cpu:F1} °C" : "Температура CPU недоступна.");
         text.AppendLine(run.MaxRamPercent is double ram ? $"Пик ОЗУ: {ram:F1} %" : "Занятость ОЗУ недоступна.");

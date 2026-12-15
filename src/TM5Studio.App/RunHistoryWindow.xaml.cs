@@ -11,6 +11,7 @@ public partial class RunHistoryWindow : Window
     {
         folder = runsFolder;
         InitializeComponent();
+        WindowFit.Attach(this, 760, 530);
         Closed += (_, _) => loading?.Cancel();
         Reload();
     }
@@ -78,6 +79,7 @@ public partial class RunHistoryWindow : Window
         Export.IsEnabled = run != null;
         if (run == null) return;
         Summary.Text = $"{ResultLabel(run.Result)} · {run.Profile}";
+        if (run.Setup is { Reason: not GuardStop.None } setup) Summary.Text += " · " + setup.ReasonText;
         if (run.Result == Result.Interrupted) Summary.Text += " · данные до последнего автосохранения";
         CpuTitle.Text = run.MaxCpuCelsius is double cpu ? $"CPU · 0–150 °C · максимум {cpu:F1} °C" : "CPU · нет данных датчика";
         RamTitle.Text = run.MaxRamPercent is double ram ? $"ОЗУ системы · 0–100 % · максимум {ram:F1} %" : "ОЗУ системы · нет данных";

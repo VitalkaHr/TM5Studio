@@ -79,10 +79,12 @@ public static class Engine
     {
         try
         {
-            if (args.Length == 7 && args[6] != HelperAccount.Current) return HelperAccount.Mismatch;
-            if (args.Length is not (6 or 7) || !Guid.TryParseExact(args[1], "N", out var id)
+            if (args.Length >= 7 && args[6] != HelperAccount.Current) return HelperAccount.Mismatch;
+            if (args.Length is not (6 or 7 or 9) || !Guid.TryParseExact(args[1], "N", out var id)
                 || !int.TryParse(args[2], out int profile) || !int.TryParse(args[3], out int minutes)
                 || !Minutes.Contains(minutes) || args[4] is not ("9" or "10")) return 2;
+            int target = 0, threads = 0;
+            if (args.Length == 9 && (!int.TryParse(args[7], out target) || !int.TryParse(args[8], out threads))) return 2;
             using var stop = EventWaitHandle.OpenExisting(Signal(id));
             using var mutex = new Mutex(true, @"Local\TM5Studio.Engine", out bool first);
             if (!first || Busy()) return 3;
@@ -92,8 +94,13 @@ public static class Engine
             Check(args[5], profile, run);
             File.WriteAllText(Path.Combine(run, "TM5.ini"), $"[Settings]\r\nCapable={args[4]}\r\nDebug Level=1\r\n");
             if (stop.WaitOne(0) || Busy()) return 3;
+            var plan = args.Length == 9
+                ? LaunchPlan.Calculate(MemoryState.Read(), new(target, threads, Native: target == 0),
+                    Environment.ProcessorCount, args[4] == "10")
+                : new LaunchPlan(0, -1, 0, null, null);
+            if (plan.Error != null) return LaunchPlan.Refused;
             var info = new ProcessStartInfo(Path.Combine(run, "TM5.exe"),
-                $"Config File=\"{Profiles[profile]}.cfg\" Minutes={minutes} Cores=0")
+                $"Config File=\"{Profiles[profile]}.cfg\" Minutes={minutes} {plan.Arguments}")
             { WorkingDirectory = run, UseShellExecute = false };
             using var windows = new WindowSignals(id);
             using var process = Process.Start(info)!;

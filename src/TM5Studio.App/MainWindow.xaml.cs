@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 namespace Studio;
 
-public record Preferences(string Folder, int Profile, int Time, int Mode, bool AutoMinimize = true, bool Sounds = true);
+public record Preferences(string Folder, int Profile, int Time, int Mode, bool AutoMinimize = true, bool Sounds = true, TestOptions? Options = null);
 
 public class Dashboard : INotifyPropertyChanged
 {
@@ -96,6 +96,7 @@ public partial class MainWindow : Window
             sessionTemperatureObserved = true;
             capture.Observe(vm.Clock.Elapsed.TotalSeconds, package, vm.Measure() * 100);
         }
+        CheckGuard();
         SessionCpu.ToolTip = monitor.Polling
             ? (cpu?.Name ?? "Нет температуры CPU") + " · Нажмите для остановки опроса"
             : "Запустить опрос с правами администратора";
@@ -131,6 +132,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        WindowFit.Attach(this, 0, 0, Adapt);
         DataContext = vm;
         Preferences? pref = null;
         try { pref = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(settings)); }
@@ -145,6 +147,7 @@ public partial class MainWindow : Window
         Mode.SelectedIndex = pref?.Mode == 1 ? 1 : 0;
         AutoMinimize.IsChecked = pref?.AutoMinimize ?? true;
         Sounds.IsChecked = pref?.Sounds ?? true;
+        options = pref?.Options ?? new();
         monitor.Changed += SensorChanged;
         Loaded += StartMonitoring;
         Closed += (_, _) => { closed = true; monitor.Stop(); timer.Stop(); telemetry?.Dispose(); };
@@ -192,6 +195,8 @@ public partial class MainWindow : Window
     {
         var now = uptime.Elapsed.TotalSeconds;
         UpdateTemperature();
+        if (vm.Idle) RefreshPlan();
+        else CheckGuard();
         var ram = vm.Measure();
         var (cpu, pages) = telemetry?.Sample() ?? (null, null);
         CpuValue.Text = cpu is double load ? $"{load:F0} %" : "—";
@@ -250,6 +255,7 @@ public partial class MainWindow : Window
     void Validate()
     {
         vm.Clock.Reset();
+        RefreshPlan();
         sessionComplete = false;
         reportedTotal = null;
         sequence = [];
@@ -308,6 +314,7 @@ public partial class MainWindow : Window
             if (exit != 3) Notify(Result.Fault);
             var message = exit switch
             {
+                LaunchPlan.Refused => "Запас памяти изменился. Запуск отменён из-за риска 59942. Проверьте раздел «Память и защита».",
                 HelperAccount.Mismatch => HelperAccount.Message,
                 3 => "Запуск отменён или TM5 уже работает.",
                 _ => "Проверьте файлы TM5 и права доступа. Код запуска " + exit
@@ -322,7 +329,17 @@ public partial class MainWindow : Window
             sessionComplete = true;
             DrawSequence(null, true);
         }
-        if (stopping && !ended) { ShowState("Остановка… Проверьте окно TM5", true); return result; }
+        if (stopping && !ended)
+        {
+            ShowState(capture?.Setup is { Reason: not GuardStop.None } guard ? "Стоп · " + guard.ReasonText :
+                "Остановка… Проверьте окно TM5", true);
+            return result;
+        }
+        if (ended && capture?.Setup is { Reason: not GuardStop.None } stopped)
+        {
+            ConsoleBox.AppendText("\nЗапрошена остановка. " + stopped.ReasonText);
+            if (result == Result.Stopped) { ShowState("Стоп · " + stopped.ReasonText, true); return result; }
+        }
         ShowState(result switch
         {
             Result.Completed => "Завершено",
@@ -340,7 +357,8 @@ public partial class MainWindow : Window
     {
         if (!vm.Idle) { RequestStop(); return; }
         if (Engine.Busy()) { MessageBox.Show("TM5 уже запущен. Закройте его перед новым тестом."); return; }
-        if (MessageBox.Show(this, $"{Profile.SelectedItem} · {Duration.SelectedItem} минимум\n{Mode.SelectedItem}\n\nTM5 может занять большую часть доступной памяти. Сохраните работу. Запустить тест?", "TM5 Studio", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var plan = ConfirmPlan();
+        if (plan == null) return;
         var finalResult = Result.Unknown;
         bool saveRun = false;
         try
@@ -348,7 +366,7 @@ public partial class MainWindow : Window
             Engine.Check(vm.Location, Profile.SelectedIndex);
             Directory.CreateDirectory(Engine.Data);
             File.WriteAllText(settings + ".tmp", JsonSerializer.Serialize(new Preferences(Engine.SavePath(vm.Location), Profile.SelectedIndex, Duration.SelectedIndex, Mode.SelectedIndex,
-                AutoMinimize.IsChecked == true, Sounds.IsChecked == true)));
+                AutoMinimize.IsChecked == true, Sounds.IsChecked == true, options)));
             File.Move(settings + ".tmp", settings, true);
             id = Guid.NewGuid();
             reportedTotal = null;
@@ -366,6 +384,11 @@ public partial class MainWindow : Window
             journal.Reset += () => capture?.Errors.ResetJournal();
             journal.Lines += lines =>
             {
+                if (capture?.Setup is { Actual: null } setup && RunSetup.ActualMiB(lines) is int actual)
+                {
+                    capture.Setup = setup with { Actual = actual };
+                    PlanButton.Content = $"TM5 · {actual} МиБ" + (setup.Limit > 0 ? $" · стоп {setup.Limit} °C" : "");
+                }
                 if (capture?.Errors.ReadLines(vm.Clock.Elapsed.TotalSeconds, lines) == true)
                 {
                     observedErrors = true;
@@ -379,7 +402,7 @@ public partial class MainWindow : Window
             Action.Background = Brushes.LightSalmon;
             vm.Refresh();
             var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
-            foreach (var arg in new[] { "--host", id.ToString("N"), Profile.SelectedIndex.ToString(), Engine.Minutes[Duration.SelectedIndex].ToString(), Mode.SelectedIndex == 0 ? "10" : "9", vm.Location, HelperAccount.Current })
+            foreach (var arg in new[] { "--host", id.ToString("N"), Profile.SelectedIndex.ToString(), Engine.Minutes[Duration.SelectedIndex].ToString(), Mode.SelectedIndex == 0 ? "10" : "9", vm.Location, HelperAccount.Current, plan.Target.ToString(), plan.Threads.ToString() })
                 info.ArgumentList.Add(arg);
             using var cancel = new CancellationTokenSource();
             var feed = ProgressFeed.Receive(id, DisplayProgress, cancel.Token);
@@ -390,14 +413,16 @@ public partial class MainWindow : Window
                 vm.Clock.Restart();
                 sessionTemperatureObserved = false;
                 capture = new RunCapture(id, DateTimeOffset.UtcNow, Profile.SelectedItem!.ToString()!);
+                capture.Setup = new RunSetup(plan.Target, plan.Threads, options.Limit);
                 capture.Observe(0, null, vm.Measure() * 100);
+                CheckGuard();
                 checkpointWarning = false;
                 checkpoint = new RunCheckpoint(Engine.Folder(id));
                 checkpoint.Tick(capture, 0);
                 ShowTemperaturePeak();
                 await host.WaitForExitAsync();
                 vm.Clock.Stop();
-                saveRun = host.ExitCode != 3 && Directory.Exists(Engine.Folder(id));
+                saveRun = host.ExitCode is not (3 or LaunchPlan.Refused) && Directory.Exists(Engine.Folder(id));
                 finalResult = Read(true, host.ExitCode);
             }
             finally
