@@ -82,7 +82,7 @@
      </Border>
      <TextBlock x:Name="Product" Text="TM5 Studio" FontSize="18" FontWeight="SemiBold" Margin="7,0,0,0" VerticalAlignment="Center"/>
     </StackPanel>
-    <TextBlock DockPanel.Dock="Bottom" Margin="7,0,0,0" x:Name="VersionTag" Text="v0.4 α1" Style="{StaticResource label}"/>
+    <TextBlock DockPanel.Dock="Bottom" Margin="7,0,0,0" x:Name="VersionTag" Text="v0.4 α2" Style="{StaticResource label}"/>
     <StackPanel x:Name="Navigation">
      <Button x:Name="HomeNav" Style="{StaticResource nav}" Content="Обзор" Tag="&#xE80F;" Click="OpenOverview"/>
      <Button x:Name="TestNav" Style="{StaticResource nav}" Content="Тестирование" Tag="&#xE768;" Click="OpenTesting"/>

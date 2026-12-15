@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
+#include <cpuid.h>
+#include <immintrin.h>
 
 namespace {
 using Word = unsigned long long;
@@ -52,6 +54,10 @@ struct Line {
 Word pattern(Word index, unsigned pass, unsigned kind) {
     if (kind < 2)
         return ((index ^ kind) & 1) ? 0xAAAAAAAAAAAAAAAAull : 0x5555555555555555ull;
+    if (kind >= 3) {
+        Word bit = 1ull << ((index + pass - 1) & 63);
+        return kind == 3 ? bit : ~bit;
+    }
     Word x = (index + (Word(pass) << 32)) * 0x9E3779B97F4A7C15ull;
     return x ^ (x >> 29);
 }
@@ -61,38 +67,191 @@ struct Result {
     Word offset = 0, expected = 0, actual = 0;
 };
 
-Status scan(volatile Word* data, Word words, unsigned passes, bool pipe,
-            Result& result, bool synthetic = false, bool inject = false) {
-    constexpr Word chunk = 8192; // poll every 64 KiB
-    unsigned previous = 101;
-    for (unsigned pass = 1; pass <= passes; ++pass)
-    for (unsigned kind = 0; kind < 3; ++kind)
-    for (unsigned phase = 0; phase < 2; ++phase) {
-        if (phase && inject && kind == 2) data[17] = data[17] ^ 1;
-        for (Word start = 0; start < words; start += chunk) {
-            if (cancelled(pipe)) return Stopped;
-            const Word end = start + chunk < words ? start + chunk : words;
-            for (Word i = start; i < end; ++i) {
-                Word expected = pattern(i, pass, kind);
-                if (!phase) data[i] = expected;
-                else {
-                    Word actual = data[i];
-                    if (actual != expected) {
-                        result = {pass, kind, i * sizeof(Word), expected, actual};
-                        return Mismatch;
-                    }
-                }
-            }
-            unsigned step = (pass - 1) * 6 + kind * 2 + phase;
-            unsigned percent = ((step * words + end) * 100) / (passes * 6 * words);
-            if (!synthetic && (previous != percent || !start)) {
-                if (!Line().add("progress").number(percent).number(pass)
-                    .number(kind).number(phase).send()) return Stopped;
-                previous = percent;
+constexpr unsigned kinds = 5, maxThreads = 16;
+struct Job {
+    HANDLE start, done, thread;
+    Word *data, begin, end;
+    unsigned pass, kind;
+    bool read, quit, avx;
+    Result failure;
+};
+Job jobs[maxThreads];
+HANDLE ready[maxThreads];
+LONG failed;
+
+bool avxAvailable() {
+    unsigned a, b, c, d;
+    __cpuid(0, a, b, c, d);
+    if (a < 7) return false;
+    __cpuid(1, a, b, c, d);
+    if ((c & (bit_OSXSAVE | bit_AVX)) != (bit_OSXSAVE | bit_AVX)) return false;
+    asm volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
+    if ((a & 6) != 6) return false;
+    __cpuid_count(7, 0, a, b, c, d);
+    return (b & bit_AVX2) != 0;
+}
+
+void mismatch(Job& j, Word i, Word actual) {
+    j.failure = {j.pass, j.kind, i * sizeof(Word), pattern(i, j.pass, j.kind), actual};
+    InterlockedExchange(&failed, 1);
+}
+
+// Aligned blocks. Only the two alternating patterns repeat every two words.
+// Preserve the original vector on a mismatch, since a second load could differ.
+void sseBlock(Job& j, Word i, Word end) {
+    auto expected = _mm_set_epi64x(pattern(1, j.pass, j.kind), pattern(0, j.pass, j.kind));
+    for (; i < end; i += 2) {
+        auto p = reinterpret_cast<__m128i*>(j.data + i);
+        if (!j.read) _mm_store_si128(p, expected);
+        else {
+            auto value = _mm_load_si128(p);
+            int mask = _mm_movemask_epi8(_mm_cmpeq_epi8(value, expected));
+            if (mask != 65535) {
+                Word lane[2];
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(lane), value);
+                unsigned k = (mask & 255) == 255;
+                return mismatch(j, i + k, lane[k]);
             }
         }
     }
-    return cancelled(pipe) ? Stopped : Passed;
+}
+
+__attribute__((target("avx2"), noinline))
+void avxBlock(Job& j, Word i, Word end) {
+    auto expected = _mm256_broadcastsi128_si256(
+        _mm_set_epi64x(pattern(1, j.pass, j.kind), pattern(0, j.pass, j.kind)));
+    for (; i < end; i += 4) {
+        auto p = reinterpret_cast<__m256i*>(j.data + i);
+        if (!j.read) _mm256_store_si256(p, expected);
+        else {
+            auto value = _mm256_load_si256(p);
+            int mask = _mm256_movemask_epi8(_mm256_cmpeq_epi64(value, expected));
+            if (mask != -1) {
+                Word lane[4];
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(lane), value);
+                unsigned k = __builtin_ctz(~unsigned(mask)) / 8;
+                return mismatch(j, i + k, lane[k]);
+            }
+        }
+    }
+}
+
+DWORD WINAPI work(void* context) {
+    auto& j = *static_cast<Job*>(context);
+    constexpr Word chunk = 8192;
+    while (WaitForSingleObject(j.start, INFINITE) == WAIT_OBJECT_0 && !j.quit) {
+        for (Word i = j.begin; i < j.end; i += chunk) {
+            if (InterlockedCompareExchange(&failed, 0, 0) || cancelled(false)) break;
+            Word end = i + chunk < j.end ? i + chunk : j.end;
+            if (j.kind < 2) {
+                if (j.avx) avxBlock(j, i, end);
+                else sseBlock(j, i, end);
+            } else {
+                for (Word k = i; k < end; ++k) {
+                    Word expected = pattern(k, j.pass, j.kind);
+                    if (!j.read) j.data[k] = expected;
+                    else {
+                        Word actual = j.data[k];
+                        if (actual != expected) { mismatch(j, k, actual); break; }
+                    }
+                }
+            }
+        }
+        SetEvent(j.done);
+    }
+    return 0;
+}
+
+// Each thread owns a disjoint range, rounded to cache lines. All writes finish
+// before any read begins. Only the coordinator writes protocol messages.
+bool openTeam(Word* data, Word words, unsigned count) {
+    for (unsigned n = 0; n < count; ++n) {
+        auto& j = jobs[n];
+        j.data = data;
+        j.begin = words / 8 * n / count * 8;
+        j.end = words / 8 * (n + 1) / count * 8;
+        j.start = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        ready[n] = j.done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!j.start || !j.done) return false;
+        j.thread = CreateThread(nullptr, 0, work, &j, 0, nullptr);
+        if (!j.thread) return false;
+    }
+    return true;
+}
+
+void closeTeam(unsigned count) {
+    for (unsigned n = 0; n < count; ++n) {
+        auto& j = jobs[n];
+        if (j.thread) {
+            j.quit = true;
+            SetEvent(j.start);
+            WaitForSingleObject(j.thread, INFINITE);
+            CloseHandle(j.thread);
+        }
+        if (j.done) CloseHandle(j.done);
+        if (j.start) CloseHandle(j.start);
+    }
+}
+
+Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result,
+            bool demo = false, unsigned inject = kinds) {
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    Word ticks[2] = {}, volume[2] = {};
+    InterlockedExchange(&failed, 0);
+    for (unsigned pass = 1; pass <= passes; ++pass)
+    for (unsigned kind = 0; kind < kinds; ++kind)
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        if (cancelled(pipe)) return Stopped;
+        if (phase && inject == kind) jobs[0].data[jobs[count-1].end - 1] ^= 1;
+        LARGE_INTEGER start, finish;
+        QueryPerformanceCounter(&start);
+        for (unsigned n = 0; n < count; ++n) {
+            auto& j = jobs[n];
+            j.pass = pass;
+            j.kind = kind;
+            j.read = phase;
+            j.avx = avx;
+            j.failure = {};
+            SetEvent(j.start);
+        }
+        DWORD wait;
+        while ((wait = WaitForMultipleObjects(count, ready, TRUE, 15)) == WAIT_TIMEOUT)
+            if (cancelled(pipe)) InterlockedExchange(&interrupted, 1);
+        QueryPerformanceCounter(&finish);
+        if (wait != WAIT_OBJECT_0) return Fault;
+        for (unsigned n = 0; n < count; ++n)
+            if (jobs[n].failure.pass) { result = jobs[n].failure; return Mismatch; }
+        if (cancelled(pipe)) return Stopped;
+        ticks[phase] += finish.QuadPart - start.QuadPart;
+        volume[phase] += jobs[count-1].end * sizeof(Word) / MiB;
+        if (!demo) {
+            unsigned step = ((pass - 1) * kinds + kind) * 2 + phase + 1;
+            if (!Line().add("progress").number(step * 100 / (passes * kinds * 2))
+                .number(pass).number(kind).number(phase).send()) return Stopped;
+            if (phase && ticks[0] && ticks[1])
+                Line().add("speed").number(volume[0] * freq.QuadPart / ticks[0])
+                    .number(volume[1] * freq.QuadPart / ticks[1]).send();
+        }
+    }
+    return Passed;
+}
+
+bool selfTest(unsigned count, bool avx, Result& r) {
+    if (scan(count, 2, avx, false, r, true) != Passed) return false;
+    Word last = jobs[count-1].end - 1;
+    for (unsigned k = 0; k < kinds; ++k) {
+        if (scan(count, 1, avx, false, r, true, k) != Mismatch ||
+            r.offset != last * 8 || r.expected != pattern(last, 1, k) ||
+            (r.actual ^ r.expected) != 1) return false;
+    }
+    return true;
+}
+
+unsigned budget(Word physical, Word commit) {
+    Word free = (physical < commit ? physical : commit) / MiB;
+    if (free <= 512) return 0;
+    return free >= 1024 ? 512 : unsigned(free - 512);
 }
 
 bool tm5Busy() {
@@ -120,18 +279,25 @@ unsigned parse(const wchar_t* s, unsigned limit) {
 
 int run(int argc, wchar_t** args) {
     bool demo = argc == 2 && !lstrcmpW(args[1], L"--self-test");
-    bool pipe = argc == 6 && !lstrcmpW(args[5], L"--pipe");
+    bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
+    int length = argc - int(pipe);
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    unsigned count = system.dwNumberOfProcessors > 4 ? 4 : system.dwNumberOfProcessors;
     unsigned mib = 0, passes = 0;
-    if ((argc == 5 || pipe) && !lstrcmpW(args[1], L"--mib") && !lstrcmpW(args[3], L"--passes")) {
+    bool automatic = false;
+    if ((length == 5 || length == 7) && !lstrcmpW(args[1], L"--mib") && !lstrcmpW(args[3], L"--passes")) {
+        automatic = !lstrcmpW(args[2], L"auto");
         mib = parse(args[2], 512);
         passes = parse(args[4], 20);
+        if (length == 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
     }
-    if (!demo && (!mib || !passes)) {
-        Line().add("MemCore --mib 1..512 --passes 1..20 | --self-test | --help").send();
+    if (!demo && ((!mib && !automatic) || !passes || !count)) {
+        Line().add("MemCore --mib auto|1..512 --passes 1..20 [--threads 1..16] | --self-test | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
-    Word size = demo ? 65536 : mib * MiB;
+    if (demo) count = 3;
     if (!demo) {
         if (cancelled(pipe)) { Line().add("stopped").send(); return Stopped; }
         // Keep the Studio session lock until ExitProcess releases all handles.
@@ -142,24 +308,32 @@ int run(int argc, wchar_t** args) {
         }
         MEMORYSTATUSEX stats;
         stats.dwLength = sizeof stats;
-        Word reserve = size + 512 * MiB;
-        if (!GlobalMemoryStatusEx(&stats) || stats.ullAvailPhys < reserve ||
-            stats.ullAvailPageFile < reserve) {
+        unsigned available = GlobalMemoryStatusEx(&stats) ? budget(stats.ullAvailPhys, stats.ullAvailPageFile) : 0;
+        if (automatic) mib = available;
+        if (!mib || mib > available) {
             Line().add("memory").send();
             return Fault;
         }
     }
+    bool avx = avxAvailable();
+    if (!demo && !Line().add(avx ? "config AVX2" : "config SSE2").number(mib).number(count).send())
+        return Stopped;
+    Word size = demo ? 65536 : mib * MiB;
     auto data = static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     if (!data) { Line().add("allocation").send(); return Fault; }
     Result r;
     Word words = size / sizeof(Word);
-    Status status = scan(data, words, demo ? 2 : passes, pipe, r, demo);
-    if (demo) {
-        bool ok = status == Passed && scan(data, words, 1, false, r, true, true) == Mismatch
-            && r.offset == 136 && r.expected == pattern(17, 1, 2) && (r.actual ^ r.expected) == 1;
-        interrupt(CTRL_C_EVENT);
-        status = ok && scan(data, words, 1, false, r, true) == Stopped ? Passed : Fault;
+    Status status = Fault;
+    if (openTeam(data, words, count)) {
+        if (demo) {
+            bool ok = budget(512 * MiB, 2048 * MiB) == 0 && budget(4096 * MiB, 513 * MiB) == 1
+                && budget(4096 * MiB, 2048 * MiB) == 512 && selfTest(count, false, r)
+                && (!avx || selfTest(count, true, r));
+            interrupt(CTRL_C_EVENT);
+            status = ok && scan(count, 1, false, false, r, true) == Stopped ? Passed : Fault;
+        } else status = scan(count, passes, avx, pipe, r);
     }
+    closeTeam(count);
     if (!VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
     if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
     else if (status == Mismatch)

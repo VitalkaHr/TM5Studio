@@ -59,7 +59,8 @@ partial class Tests
         }
         if (args.Contains("--memcore-smoke"))
         {
-            var dialog = new MemCoreWindow();
+            var historyRoot = Path.Combine("research", "memcore", Guid.NewGuid().ToString("N"));
+            var dialog = new MemCoreWindow(historyRoot);
             dialog.Show();
             dialog.UpdateLayout();
             Directory.CreateDirectory("research/memcore");
@@ -72,6 +73,7 @@ partial class Tests
             Check(dialog.Memory.SelectedItem.Equals(64) && dialog.Passes.SelectedItem.Equals(1)
                 && dialog.Options.IsEnabled, "MemCore idle defaults");
             dialog.Memory.SelectedIndex = 0;
+            dialog.Threads.SelectedIndex = 2;
             dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var watch = Stopwatch.StartNew();
             while (!dialog.Options.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(10))
@@ -81,6 +83,8 @@ partial class Tests
             }
             Check(dialog.Bar.Value == 100 && dialog.Stage.Text == "Завершено" &&
                 dialog.Options.IsEnabled, "MemCore 1 MiB " + dialog.Details.Text);
+            Check(dialog.Speed.Text.Contains("МиБ/с") && dialog.Configuration.Text.Contains("3 пот.")
+                && dialog.History.Items.Count == 1, "MemCore throughput and team");
             dialog.Passes.SelectedIndex = 19;
             dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -91,6 +95,18 @@ partial class Tests
                 Thread.Sleep(5);
             }
             Check(dialog.Stage.Text == "Остановлено" && dialog.Options.IsEnabled, "MemCore stop");
+            File.WriteAllText(Path.Combine(historyRoot, "broken.json"), "{");
+            var saved = new MemCoreHistory(historyRoot).Recent().ToList();
+            Check(saved.Count == 2 && saved[0].Title == "Остановлено" && saved[1].Percent == 100,
+                "MemCore persisted sessions and damaged file");
+            dialog.Width = 480;
+            dialog.Height = 365;
+            dialog.History.SelectedIndex = 1;
+            dialog.UpdateLayout();
+            var bottom = dialog.HistoryDetails.TranslatePoint(new Point(dialog.HistoryDetails.ActualWidth,
+                dialog.HistoryDetails.ActualHeight), (FrameworkElement)viewport.Content);
+            Check(bottom.X <= viewport.ExtentWidth && bottom.Y <= viewport.ExtentHeight &&
+                dialog.HistoryDetails.Text.Contains("МиБ/с"), "MemCore compact history");
             dialog.Close();
             return;
         }

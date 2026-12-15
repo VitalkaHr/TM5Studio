@@ -14,24 +14,47 @@ public partial class MainWindow
 
 public partial class MemCoreWindow : Window
 {
-    static readonly string[] Patterns = ["Шахматный", "Инверсия", "По индексу"];
+    static readonly string[] Patterns = ["Шахматный", "Инверсия", "По индексу", "Бегущая единица", "Бегущий ноль"];
+    readonly MemCoreHistory history;
     Process? worker;
     bool closeAfterStop;
 
-    public MemCoreWindow()
+    public MemCoreWindow() : this(Path.Combine(Engine.Data, "MemCore")) { }
+
+    internal MemCoreWindow(string folder)
     {
         InitializeComponent();
-        WindowFit.Attach(this, 410, 410);
-        Memory.ItemsSource = new[] { 1, 16, 64, 128, 256, 512 };
+        WindowFit.Attach(this, 455, 640, (w, _) => new Size(455, w < 550 ? 680 : 640));
+        history = new(folder);
+        RefreshHistory();
+        Memory.ItemsSource = new object[] { 1, 16, 64, 128, 256, 512, "Авто" };
         Memory.SelectedIndex = 2;
         Passes.ItemsSource = Enumerable.Range(1, 20);
         Passes.SelectedIndex = 0;
+        Threads.ItemsSource = Enumerable.Range(1, 16);
+        Threads.SelectedIndex = Math.Clamp(Environment.ProcessorCount, 1, 4) - 1;
         Closing += (_, e) =>
         {
             if (worker == null) return;
             e.Cancel = closeAfterStop = true;
             Stop();
         };
+    }
+
+    void RefreshHistory(MemCoreEntry? entry = null)
+    {
+        try
+        {
+            if (entry != null) history.Save(entry);
+            var items = history.Recent().ToArray();
+            History.ItemsSource = items;
+            History.SelectedIndex = items.Length == 0 ? -1 : 0;
+            Notice.Text = items.Length == 0 ? "Пока нет запусков" : "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Notice.Text = entry == null ? "История недоступна" : "Ошибка записи или чтения истории";
+        }
     }
 
     void Stop()
@@ -48,7 +71,7 @@ public partial class MemCoreWindow : Window
         {
             (0, ["passed"]) when complete => ("Завершено", "В проверенном буфере несовпадений не найдено."),
             (1, ["mismatch", var pass, var kind, var offset, var expected, var actual])
-                when int.TryParse(kind, out int k) && k is >= 0 and < 3 =>
+                when int.TryParse(kind, out int k) && k >= 0 && k < Patterns.Length =>
                 ("Обнаружено несовпадение", $"Проход {pass} · {Patterns[k]} · смещение {offset} байт\nОжидалось 0x{expected}\nПрочитано 0x{actual}"),
             (2, ["stopped"]) => ("Остановлено", "Проверка прервана до завершения."),
             (3, ["busy"]) => ("Запуск отменён", "Закройте другой тест TM5 или MemCore и повторите попытку."),
@@ -67,7 +90,11 @@ public partial class MemCoreWindow : Window
             return;
         }
         var passes = (int)Passes.SelectedItem;
-        var start = new ProcessStartInfo(exe, $"--mib {Memory.SelectedItem} --passes {passes} --pipe")
+        var requested = Memory.SelectedItem is int size ? size.ToString() : "auto";
+        var threads = (int)Threads.SelectedItem;
+        var started = DateTimeOffset.Now;
+        var clock = Stopwatch.StartNew();
+        var start = new ProcessStartInfo(exe, $"--mib {requested} --passes {passes} --threads {threads} --pipe")
         {
             CreateNoWindow = true, UseShellExecute = false,
             RedirectStandardInput = true, RedirectStandardOutput = true
@@ -77,21 +104,39 @@ public partial class MemCoreWindow : Window
         Percent.Text = "0 %";
         Stage.Text = "Запуск…";
         Details.Text = "";
+        Configuration.Text = $"{Memory.SelectedItem} · {threads} пот.";
+        Speed.Text = "Запись —   ·   Сверка —";
         try
         {
             worker = Process.Start(start) ?? throw new IOException("Не удалось запустить MemCore.");
             RunButton.Content = "Остановить";
             string last = "";
-            bool complete = false;
+            bool complete = false, configured = false;
+            int steps = 0;
             while (await worker.StandardOutput.ReadLineAsync() is string line)
             {
                 last = line;
-                if (line.Split(' ') is ["progress", var percent, var pass, var kind, "0" or "1"]
-                    && int.TryParse(percent, out int p) && p >= Bar.Value && p <= 100
-                    && int.TryParse(kind, out int k) && k is >= 0 and < 3)
+                var fields = line.Split(' ');
+                if (fields is ["config", "AVX2" or "SSE2", var memory, var team]
+                    && int.TryParse(memory, out int mib) && mib is >= 1 and <= 512
+                    && (requested == "auto" || requested == memory) && team == threads.ToString())
                 {
-                    bool reading = line.EndsWith('1');
-                    complete = p == 100 && pass == passes.ToString() && k == 2 && reading;
+                    configured = true;
+                    Configuration.Text = $"{memory} МиБ · {team} пот. · {fields[1]}";
+                }
+                if (fields is ["speed", var write, var read] && ulong.TryParse(write, out _)
+                    && ulong.TryParse(read, out _))
+                    Speed.Text = $"Запись {write} МиБ/с   ·   Сверка {read} МиБ/с";
+                if (fields is ["progress", var percent, var pass, var kind, "0" or "1"]
+                    && int.TryParse(percent, out int p) && p >= Bar.Value && p <= 100
+                    && int.TryParse(kind, out int k) && k >= 0 && k < Patterns.Length)
+                {
+                    bool reading = fields[4] == "1";
+                    int total = passes * Patterns.Length * 2;
+                    if (configured && pass == (steps / (Patterns.Length * 2) + 1).ToString()
+                        && k == steps / 2 % Patterns.Length && reading == (steps % 2 == 1)
+                        && p == (steps + 1) * 100 / total) steps++;
+                    complete = steps == total && p == 100;
                     Bar.Value = p;
                     Percent.Text = $"{p} %";
                     if (RunButton.IsEnabled) Stage.Text = $"Проход {pass} из {passes}";
@@ -109,6 +154,8 @@ public partial class MemCoreWindow : Window
         finally
         {
             worker?.Dispose();
+            RefreshHistory(new(started, clock.ElapsedMilliseconds, requested, passes,
+                Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text));
             worker = null;
             Options.IsEnabled = RunButton.IsEnabled = true;
             RunButton.Content = "Запустить";

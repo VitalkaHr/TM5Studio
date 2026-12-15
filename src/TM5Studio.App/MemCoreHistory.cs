@@ -1,0 +1,44 @@
+using System.IO;
+using System.Text.Json;
+
+namespace Studio;
+
+internal sealed record MemCoreEntry(DateTimeOffset Started, long ElapsedMs,
+    string Requested, int Passes, string Configuration, string Speed,
+    int Percent, string Title, string Detail)
+{
+    public string Summary => $"{Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {Title}   ·   {Percent}%";
+    public string Description => $"{Configuration} · {Passes} прох. · {ElapsedMs / 1000.0:F2} с\n{Speed}\n{Detail}";
+}
+
+internal sealed class MemCoreHistory(string folder)
+{
+    // One file per attempt. A disconnected drive cannot truncate earlier results.
+    internal void Save(MemCoreEntry entry)
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"{entry.Started.UtcTicks:D19}-{Guid.NewGuid():N}.json");
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(entry));
+        File.Move(tmp, path);
+    }
+
+    internal IEnumerable<MemCoreEntry> Recent()
+    {
+        if (!Directory.Exists(folder)) yield break;
+        foreach (var path in Directory.EnumerateFiles(folder, "*.json").OrderDescending().Take(100))
+        {
+            MemCoreEntry? entry;
+            try
+            {
+                if (new FileInfo(path).Length > 65536) continue;
+                entry = JsonSerializer.Deserialize<MemCoreEntry>(File.ReadAllText(path));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                continue;
+            }
+            if (entry is { Title.Length: > 0, Percent: >= 0 and <= 100 }) yield return entry;
+        }
+    }
+}
