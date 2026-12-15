@@ -8,7 +8,7 @@
 namespace {
 using Word = unsigned long long;
 constexpr Word MiB = 1ull << 20;
-enum Status { Passed, Mismatch, Stopped, Fault, Invalid };
+enum Status { Passed, Mismatch, Stopped, Fault, Invalid, Pressure };
 LONG interrupted;
 BOOL WINAPI interrupt(DWORD signal) {
     if (signal != CTRL_C_EVENT && signal != CTRL_BREAK_EVENT) return FALSE;
@@ -54,6 +54,14 @@ struct Line {
 Word pattern(Word index, unsigned pass, unsigned kind) {
     if (kind < 2)
         return ((index ^ kind) & 1) ? 0xAAAAAAAAAAAAAAAAull : 0x5555555555555555ull;
+    if (kind == 5) {
+        // Counter-based sequence, reproducible regardless of thread partitioning.
+        Word x = index ^ (Word(pass) * 0xD1342543DE82EF95ull);
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        return x * 0x2545F4914F6CDD1Dull;
+    }
     if (kind >= 3) {
         Word bit = 1ull << ((index + pass - 1) & 63);
         return kind == 3 ? bit : ~bit;
@@ -65,9 +73,10 @@ Word pattern(Word index, unsigned pass, unsigned kind) {
 struct Result {
     unsigned pass = 0, kind = 0;
     Word offset = 0, expected = 0, actual = 0;
+    unsigned thread = 0;
 };
 
-constexpr unsigned kinds = 5, maxThreads = 16;
+constexpr unsigned kinds = 6, maxThreads = 16;
 struct Job {
     HANDLE start, done, thread;
     Word *data, begin, end;
@@ -193,16 +202,26 @@ void closeTeam(unsigned count) {
     }
 }
 
+bool lowMemory() {
+    MEMORYSTATUSEX stats;
+    stats.dwLength = sizeof stats;
+    return !GlobalMemoryStatusEx(&stats) || stats.ullAvailPhys < 256 * MiB ||
+           stats.ullAvailPageFile < 256 * MiB;
+}
+
 Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result,
             bool demo = false, unsigned inject = kinds) {
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
     Word ticks[2] = {}, volume[2] = {};
+    ULONGLONG checkAt = GetTickCount64() + 250;
+    bool pressure = false;
     InterlockedExchange(&failed, 0);
     for (unsigned pass = 1; pass <= passes; ++pass)
     for (unsigned kind = 0; kind < kinds; ++kind)
     for (unsigned phase = 0; phase < 2; ++phase) {
         if (cancelled(pipe)) return Stopped;
+        if (!demo && lowMemory()) return Pressure;
         if (phase && inject == kind) jobs[0].data[jobs[count-1].end - 1] ^= 1;
         LARGE_INTEGER start, finish;
         QueryPerformanceCounter(&start);
@@ -216,12 +235,18 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
             SetEvent(j.start);
         }
         DWORD wait;
-        while ((wait = WaitForMultipleObjects(count, ready, TRUE, 15)) == WAIT_TIMEOUT)
-            if (cancelled(pipe)) InterlockedExchange(&interrupted, 1);
+        while ((wait = WaitForMultipleObjects(count, ready, TRUE, 15)) == WAIT_TIMEOUT) {
+            if (!demo && GetTickCount64() >= checkAt) {
+                pressure |= lowMemory();
+                checkAt = GetTickCount64() + 250;
+            }
+            if (pressure || cancelled(pipe)) InterlockedExchange(&interrupted, 1);
+        }
         QueryPerformanceCounter(&finish);
         if (wait != WAIT_OBJECT_0) return Fault;
         for (unsigned n = 0; n < count; ++n)
-            if (jobs[n].failure.pass) { result = jobs[n].failure; return Mismatch; }
+            if (jobs[n].failure.pass) { result = jobs[n].failure; result.thread = n + 1; return Mismatch; }
+        if (pressure) return Pressure;
         if (cancelled(pipe)) return Stopped;
         ticks[phase] += finish.QuadPart - start.QuadPart;
         volume[phase] += jobs[count-1].end * sizeof(Word) / MiB;
@@ -242,7 +267,7 @@ bool selfTest(unsigned count, bool avx, Result& r) {
     Word last = jobs[count-1].end - 1;
     for (unsigned k = 0; k < kinds; ++k) {
         if (scan(count, 1, avx, false, r, true, k) != Mismatch ||
-            r.offset != last * 8 || r.expected != pattern(last, 1, k) ||
+            r.thread != count || r.offset != last * 8 || r.expected != pattern(last, 1, k) ||
             (r.actual ^ r.expected) != 1) return false;
     }
     return true;
@@ -251,7 +276,8 @@ bool selfTest(unsigned count, bool avx, Result& r) {
 unsigned budget(Word physical, Word commit) {
     Word free = (physical < commit ? physical : commit) / MiB;
     if (free <= 512) return 0;
-    return free >= 1024 ? 512 : unsigned(free - 512);
+    Word reserve = free / 4 > 512 ? free / 4 : 512;
+    return unsigned(free - reserve);
 }
 
 bool tm5Busy() {
@@ -271,6 +297,7 @@ unsigned parse(const wchar_t* s, unsigned limit) {
     unsigned n = 0;
     while (*s) {
         if (*s < L'0' || *s > L'9') return 0;
+        if (n > limit / 10) return 0;
         n = n * 10 + (*s++ - L'0');
         if (n > limit) return 0;
     }
@@ -288,12 +315,12 @@ int run(int argc, wchar_t** args) {
     bool automatic = false;
     if ((length == 5 || length == 7) && !lstrcmpW(args[1], L"--mib") && !lstrcmpW(args[3], L"--passes")) {
         automatic = !lstrcmpW(args[2], L"auto");
-        mib = parse(args[2], 512);
+        mib = parse(args[2], 2147483647);
         passes = parse(args[4], 20);
         if (length == 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
     }
     if (!demo && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|1..512 --passes 1..20 [--threads 1..16] | --self-test | --help").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --self-test | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
@@ -327,7 +354,8 @@ int run(int argc, wchar_t** args) {
     if (openTeam(data, words, count)) {
         if (demo) {
             bool ok = budget(512 * MiB, 2048 * MiB) == 0 && budget(4096 * MiB, 513 * MiB) == 1
-                && budget(4096 * MiB, 2048 * MiB) == 512 && selfTest(count, false, r)
+                && budget(4096 * MiB, 2048 * MiB) == 1536 && budget(16384 * MiB, 32768 * MiB) == 12288
+                && pattern(0, 1, 5) != pattern(0, 2, 5) && selfTest(count, false, r)
                 && (!avx || selfTest(count, true, r));
             interrupt(CTRL_C_EVENT);
             status = ok && scan(count, 1, false, false, r, true) == Stopped ? Passed : Fault;
@@ -338,9 +366,10 @@ int run(int argc, wchar_t** args) {
     if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
     else if (status == Mismatch)
         Line().add("mismatch").number(r.pass).number(r.kind).number(r.offset)
-            .number(r.expected, 16).number(r.actual, 16).send();
+            .number(r.expected, 16).number(r.actual, 16).number(r.thread).send();
+    else if (status == Pressure) Line().add("pressure").send();
     else Line().add(status == Passed ? "passed" : status == Stopped ? "stopped" : "fault").send();
-    return status;
+    return status == Pressure ? Fault : status;
 }
 }
 

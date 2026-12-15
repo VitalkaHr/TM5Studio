@@ -12,6 +12,101 @@ partial class Tests
         if (!value) throw new Exception(label);
         Console.WriteLine("OK " + label);
     }
+    static void CheckMemCore()
+    {
+        var historyRoot = Path.Combine("research", "memcore", Guid.NewGuid().ToString("N"));
+        var source = new SensorMonitor(info =>
+        {
+            info.UseShellExecute = false;
+            info.Verb = "";
+            info.CreateNoWindow = true;
+            return Process.Start(info)!;
+        });
+        var dialog = new MemCoreWindow(historyRoot, source);
+        dialog.Show();
+        dialog.UpdateLayout();
+        Directory.CreateDirectory("research/memcore");
+        Save(dialog, "research/memcore/window.png");
+        var corner = dialog.RunButton.TranslatePoint(new Point(dialog.RunButton.ActualWidth,
+            dialog.RunButton.ActualHeight), (FrameworkElement)dialog.Content);
+        var viewport = (ScrollViewer)dialog.Content;
+        Check(corner.X <= viewport.ExtentWidth && corner.Y <= viewport.ExtentHeight,
+            "MemCore controls inside content");
+        Check(dialog.Memory.SelectedItem.Equals(64) && dialog.Passes.SelectedItem.Equals(1)
+            && dialog.Options.IsEnabled, "MemCore idle defaults");
+        dialog.Preset.SelectedIndex = 1;
+        Check(dialog.Memory.SelectedItem.Equals(512) && dialog.Passes.SelectedItem.Equals(3), "Standard preset");
+        dialog.Preset.SelectedIndex = 2;
+        Check(dialog.Memory.SelectedItem.Equals("Авто") && dialog.Passes.SelectedItem.Equals(10), "Extreme preset");
+        dialog.Preset.SelectedIndex = 0;
+        dialog.Memory.SelectedIndex = 0;
+        Check(dialog.Preset.SelectedIndex == 3 && dialog.Passes.SelectedItem.Equals(1), "Quick and manual settings");
+        dialog.Threads.SelectedIndex = 2;
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var watch = Stopwatch.StartNew();
+        while (!dialog.Options.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            Thread.Sleep(5);
+        }
+        Check(dialog.Bar.Value == 100 && dialog.Stage.Text == "Завершено" &&
+            dialog.Options.IsEnabled, "MemCore 1 MiB " + dialog.Details.Text);
+        Check(dialog.Speed.Text.Contains("МиБ/с") && dialog.Configuration.Text.Contains("3 пот.")
+            && dialog.History.Items.Count == 1, "MemCore throughput and team");
+        dialog.Passes.SelectedIndex = 19;
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        watch.Restart();
+        while (!dialog.Options.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            Thread.Sleep(5);
+        }
+        Check(dialog.Stage.Text == "Остановлено" && dialog.Options.IsEnabled, "MemCore stop");
+        File.WriteAllText(Path.Combine(historyRoot, "broken.json"), "{");
+        var saved = new MemCoreHistory(historyRoot).Recent().ToList();
+        Check(saved.Count == 2 && saved[0].Title == "Остановлено" && saved[1].Percent == 100,
+            "MemCore persisted sessions and damaged file");
+        Check(saved[1].Rates?.Length == 6 && saved[1].Heat?.All(x => x.Cpu == null) == true,
+            "MemCore history rates without sensor");
+        var diagnostic = MemCoreWindow.Finish(1, "mismatch 2 5 4096 F0 71 3", false);
+        Check(diagnostic.Detail.Contains("поток 3") && diagnostic.Detail.Contains("0, 7") &&
+            diagnostic.Detail.Contains("0x0000000000000081"), "MemCore XOR mask and bit positions");
+        dialog.UpdateLayout();
+        Save(dialog, "research/memcore/result.png");
+        dialog.Width = 480;
+        dialog.Height = 365;
+        dialog.History.SelectedIndex = 1;
+        dialog.UpdateLayout();
+        var bottom = dialog.HistoryDetails.TranslatePoint(new Point(dialog.HistoryDetails.ActualWidth,
+            dialog.HistoryDetails.ActualHeight), (FrameworkElement)viewport.Content);
+        Check(bottom.X <= viewport.ExtentWidth && bottom.Y <= viewport.ExtentHeight &&
+            dialog.HistoryDetails.Text.Contains("МиБ/с"), "MemCore compact history");
+        var polling = source.ToggleAsync();
+        void PumpUntil(Func<bool> done)
+        {
+            watch.Restart();
+            while (!done() && watch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                Thread.Sleep(5);
+            }
+        }
+        PumpUntil(() => source.Latest.Length > 0);
+        dialog.Passes.SelectedIndex = 0;
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpUntil(() => dialog.Options.IsEnabled);
+        source.Stop();
+        PumpUntil(() => polling.IsCompleted);
+        Check(dialog.HeatLabel.Text.Contains("°C") &&
+            new MemCoreHistory(historyRoot).Recent().First().Heat?.Any(x => x.Cpu >= 50) == true,
+            "MemCore sensor pipe and saved CPU chart");
+        File.WriteAllText(Path.Combine(historyRoot, "old.json"), "{\"Title\":\"alpha2\",\"Percent\":100}");
+        Check(new MemCoreHistory(historyRoot).Recent().Any(x => x.Title == "alpha2" && x.Heat == null),
+            "MemCore alpha.2 compatibility");
+        dialog.Close();
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -59,55 +154,7 @@ partial class Tests
         }
         if (args.Contains("--memcore-smoke"))
         {
-            var historyRoot = Path.Combine("research", "memcore", Guid.NewGuid().ToString("N"));
-            var dialog = new MemCoreWindow(historyRoot);
-            dialog.Show();
-            dialog.UpdateLayout();
-            Directory.CreateDirectory("research/memcore");
-            Save(dialog, "research/memcore/window.png");
-            var corner = dialog.RunButton.TranslatePoint(new Point(dialog.RunButton.ActualWidth,
-                dialog.RunButton.ActualHeight), (FrameworkElement)dialog.Content);
-            var viewport = (ScrollViewer)dialog.Content;
-            Check(corner.X <= viewport.ExtentWidth && corner.Y <= viewport.ExtentHeight,
-                "MemCore controls inside content");
-            Check(dialog.Memory.SelectedItem.Equals(64) && dialog.Passes.SelectedItem.Equals(1)
-                && dialog.Options.IsEnabled, "MemCore idle defaults");
-            dialog.Memory.SelectedIndex = 0;
-            dialog.Threads.SelectedIndex = 2;
-            dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var watch = Stopwatch.StartNew();
-            while (!dialog.Options.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(10))
-            {
-                dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-                Thread.Sleep(5);
-            }
-            Check(dialog.Bar.Value == 100 && dialog.Stage.Text == "Завершено" &&
-                dialog.Options.IsEnabled, "MemCore 1 MiB " + dialog.Details.Text);
-            Check(dialog.Speed.Text.Contains("МиБ/с") && dialog.Configuration.Text.Contains("3 пот.")
-                && dialog.History.Items.Count == 1, "MemCore throughput and team");
-            dialog.Passes.SelectedIndex = 19;
-            dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            watch.Restart();
-            while (!dialog.Options.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(10))
-            {
-                dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-                Thread.Sleep(5);
-            }
-            Check(dialog.Stage.Text == "Остановлено" && dialog.Options.IsEnabled, "MemCore stop");
-            File.WriteAllText(Path.Combine(historyRoot, "broken.json"), "{");
-            var saved = new MemCoreHistory(historyRoot).Recent().ToList();
-            Check(saved.Count == 2 && saved[0].Title == "Остановлено" && saved[1].Percent == 100,
-                "MemCore persisted sessions and damaged file");
-            dialog.Width = 480;
-            dialog.Height = 365;
-            dialog.History.SelectedIndex = 1;
-            dialog.UpdateLayout();
-            var bottom = dialog.HistoryDetails.TranslatePoint(new Point(dialog.HistoryDetails.ActualWidth,
-                dialog.HistoryDetails.ActualHeight), (FrameworkElement)viewport.Content);
-            Check(bottom.X <= viewport.ExtentWidth && bottom.Y <= viewport.ExtentHeight &&
-                dialog.HistoryDetails.Text.Contains("МиБ/с"), "MemCore compact history");
-            dialog.Close();
+            CheckMemCore();
             return;
         }
         CheckPlans();

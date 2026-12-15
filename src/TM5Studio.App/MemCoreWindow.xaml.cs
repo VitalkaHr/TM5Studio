@@ -8,37 +8,113 @@ public partial class MainWindow
 {
     void OpenMemCore(object sender, RoutedEventArgs e)
     {
-        if (vm.Idle) new MemCoreWindow { Owner = this }.ShowDialog();
+        if (vm.Idle) new MemCoreWindow(Path.Combine(Engine.Data, "MemCore"), monitor) { Owner = this }.ShowDialog();
     }
 }
 
 public partial class MemCoreWindow : Window
 {
-    static readonly string[] Patterns = ["Шахматный", "Инверсия", "По индексу", "Бегущая единица", "Бегущий ноль"];
+    static readonly string[] Patterns = ["Шахматный", "Инверсия", "По индексу", "Бегущая единица", "Бегущий ноль", "Псевдослучайный"];
     readonly MemCoreHistory history;
     Process? worker;
     bool closeAfterStop;
 
     public MemCoreWindow() : this(Path.Combine(Engine.Data, "MemCore")) { }
 
-    internal MemCoreWindow(string folder)
+    internal MemCoreWindow(string folder, SensorMonitor? monitor = null)
     {
         InitializeComponent();
-        WindowFit.Attach(this, 455, 640, (w, _) => new Size(455, w < 550 ? 680 : 640));
+        WindowFit.Attach(this, 465, 742, (w, _) => new Size(465, w < 580 ? 800 : 742));
+        sensors = monitor;
+        History.SelectionChanged += (_, _) => SelectedHistory();
+        SelectedHistory();
         history = new(folder);
         RefreshHistory();
-        Memory.ItemsSource = new object[] { 1, 16, 64, 128, 256, 512, "Авто" };
+        Memory.ItemsSource = new object[] { 1, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, "Авто" };
         Memory.SelectedIndex = 2;
         Passes.ItemsSource = Enumerable.Range(1, 20);
         Passes.SelectedIndex = 0;
         Threads.ItemsSource = Enumerable.Range(1, 16);
         Threads.SelectedIndex = Math.Clamp(Environment.ProcessorCount, 1, 4) - 1;
+        Preset.ItemsSource = new[] { "Quick", "Standard", "Extreme", "Вручную" };
+        Preset.SelectionChanged += (_, _) => ChoosePreset();
+        Preset.SelectedIndex = 0;
+        foreach (var box in new[] { Memory, Passes, Threads })
+            box.SelectionChanged += (_, _) => { if (!applying) Preset.SelectedIndex = 3; };
         Closing += (_, e) =>
         {
             if (worker == null) return;
             e.Cancel = closeAfterStop = true;
             Stop();
         };
+    }
+
+    readonly List<RatePoint> rates = [];
+    readonly List<HeatPoint> temperatures = [];
+    readonly Stopwatch clock = new();
+    readonly SensorMonitor? sensors;
+    bool applying;
+
+    void ChoosePreset()
+    {
+        if (Preset.SelectedIndex < 0 || Preset.SelectedIndex == 3) return;
+        applying = true;
+        int n = Preset.SelectedIndex;
+        Memory.SelectedItem = n == 2 ? "Авто" : (object)(n == 0 ? 64 : 512);
+        Passes.SelectedItem = n switch { 0 => 1, 1 => 3, _ => 10 };
+        Threads.SelectedItem = Math.Clamp(Environment.ProcessorCount, 1, n == 0 ? 4 : 16);
+        applying = false;
+    }
+
+    void RecordCpu()
+    {
+        if (!clock.IsRunning || sensors == null || (!sensors.Polling && temperatures.Count == 0)) return;
+        var cpu = Sensors.CpuTemperature(sensors.Latest)?.Value;
+        if (temperatures.Count == 512)
+            for (int i = 510; i > 0; i -= 2) temperatures.RemoveAt(i);
+        temperatures.Add(new(clock.ElapsedMilliseconds, cpu));
+        ShowPlots(rates, temperatures, clock.ElapsedMilliseconds);
+    }
+
+    void ShowPlots(IReadOnlyList<RatePoint> speed, IReadOnlyList<HeatPoint> heat, long elapsed)
+    {
+        RatesChart.Update(speed, [], elapsed);
+        HeatChart.Update([], heat, elapsed);
+        ulong max = speed.Count > 0 ? speed.Max(x => Math.Max(x.Write, x.Read)) : 0;
+        Scale.Text = max > 0 ? $"0–{max} МиБ/с · {elapsed / 1000.0:F2} с" : "Нет замеров";
+        HeatLabel.Text = heat.LastOrDefault().Cpu is double current
+            ? $"CPU · {current:F1} °C" : "CPU · нет данных";
+        HeatHint.Text = heat.Any(x => x.Cpu.HasValue) ? $"0–150 °C · {elapsed / 1000.0:F2} с"
+            : "Включите опрос в разделе «Датчики» до запуска";
+    }
+
+    void SelectedHistory()
+    {
+        if (clock.IsRunning) return;
+        var item = History.SelectedItem as MemCoreEntry;
+        RatesChart.ToolTip = HeatChart.ToolTip = item?.Summary;
+        ShowPlots(item?.Rates ?? [], item?.Heat ?? [], item?.ElapsedMs ?? 0);
+    }
+
+    static (string Title, string Detail) Diagnose(string pass, string kind, string offset,
+        string expected, string actual, string[] tail)
+    {
+        if (int.TryParse(kind, out int k) && k >= 0 && k < Patterns.Length &&
+            ulong.TryParse(offset, out ulong address) && address % 8 == 0 &&
+            ulong.TryParse(expected, System.Globalization.NumberStyles.HexNumber, null, out var a) &&
+            ulong.TryParse(actual, System.Globalization.NumberStyles.HexNumber, null, out var b) && a != b &&
+            tail.Length <= 1)
+        {
+            ulong mask = a ^ b;
+            string bits = string.Join(", ", Enumerable.Range(0, 64).Where(i => (mask & (1UL << i)) != 0));
+            string thread = tail.Length == 1 ? $" · поток {tail[0]}" : "";
+            return ("Обнаружено несовпадение",
+                $"Проход {pass} · {Patterns[k]}{thread} · смещение {address} байт\n" +
+                $"Ожидалось 0x{expected} · прочитано 0x{actual}\n" +
+                $"XOR 0x{mask:X16} · изменено битов {System.Numerics.BitOperations.PopCount(mask)}\n" +
+                $"Номера битов от младшего (0–63) — {bits}");
+        }
+        return ("Сбой движка", "Некорректные данные о несовпадении.");
     }
 
     void RefreshHistory(MemCoreEntry? entry = null)
@@ -70,12 +146,12 @@ public partial class MemCoreWindow : Window
         => (code, last.Split(' ')) switch
         {
             (0, ["passed"]) when complete => ("Завершено", "В проверенном буфере несовпадений не найдено."),
-            (1, ["mismatch", var pass, var kind, var offset, var expected, var actual])
-                when int.TryParse(kind, out int k) && k >= 0 && k < Patterns.Length =>
-                ("Обнаружено несовпадение", $"Проход {pass} · {Patterns[k]} · смещение {offset} байт\nОжидалось 0x{expected}\nПрочитано 0x{actual}"),
+            (1, ["mismatch", var pass, var kind, var offset, var expected, var actual, .. var tail]) =>
+                Diagnose(pass, kind, offset, expected, actual, tail),
+            (3, ["pressure"]) => ("Остановка из-за нехватки памяти", "Осталось менее 256 МиБ доступной памяти или лимита выделения, либо опрос недоступен."),
             (2, ["stopped"]) => ("Остановлено", "Проверка прервана до завершения."),
             (3, ["busy"]) => ("Запуск отменён", "Закройте другой тест TM5 или MemCore и повторите попытку."),
-            (3, ["memory" or "allocation"]) => ("Недостаточно памяти", "Уменьшите объём. Перед стартом нужен запас 512 МиБ доступной памяти и лимита выделения."),
+            (3, ["memory" or "allocation"]) => ("Недостаточно памяти", "Уменьшите объём. Резерв при старте — 25 %, минимум 512 МиБ."),
             _ => ("Сбой движка", $"Нет подтверждённого результата. Код выхода {code}.")
         };
 
@@ -93,7 +169,17 @@ public partial class MemCoreWindow : Window
         var requested = Memory.SelectedItem is int size ? size.ToString() : "auto";
         var threads = (int)Threads.SelectedItem;
         var started = DateTimeOffset.Now;
-        var clock = Stopwatch.StartNew();
+        rates.Clear();
+        temperatures.Clear();
+        History.IsEnabled = false;
+        RatesChart.ToolTip = HeatChart.ToolTip = "Текущий запуск";
+        clock.Restart();
+        ShowPlots(rates, temperatures, 0);
+        if (sensors != null)
+        {
+            sensors.Changed += RecordCpu;
+            RecordCpu();
+        }
         var start = new ProcessStartInfo(exe, $"--mib {requested} --passes {passes} --threads {threads} --pipe")
         {
             CreateNoWindow = true, UseShellExecute = false,
@@ -118,15 +204,19 @@ public partial class MemCoreWindow : Window
                 last = line;
                 var fields = line.Split(' ');
                 if (fields is ["config", "AVX2" or "SSE2", var memory, var team]
-                    && int.TryParse(memory, out int mib) && mib is >= 1 and <= 512
+                    && int.TryParse(memory, out int mib) && mib > 0
                     && (requested == "auto" || requested == memory) && team == threads.ToString())
                 {
                     configured = true;
                     Configuration.Text = $"{memory} МиБ · {team} пот. · {fields[1]}";
                 }
-                if (fields is ["speed", var write, var read] && ulong.TryParse(write, out _)
-                    && ulong.TryParse(read, out _))
+                if (fields is ["speed", var write, var read] && ulong.TryParse(write, out var written)
+                    && ulong.TryParse(read, out var verified))
+                {
+                    rates.Add(new(clock.ElapsedMilliseconds, written, verified));
+                    ShowPlots(rates, temperatures, clock.ElapsedMilliseconds);
                     Speed.Text = $"Запись {write} МиБ/с   ·   Сверка {read} МиБ/с";
+                }
                 if (fields is ["progress", var percent, var pass, var kind, "0" or "1"]
                     && int.TryParse(percent, out int p) && p >= Bar.Value && p <= 100
                     && int.TryParse(kind, out int k) && k >= 0 && k < Patterns.Length)
@@ -153,9 +243,13 @@ public partial class MemCoreWindow : Window
         }
         finally
         {
+            clock.Stop();
+            if (sensors != null) sensors.Changed -= RecordCpu;
+            History.IsEnabled = true;
             worker?.Dispose();
             RefreshHistory(new(started, clock.ElapsedMilliseconds, requested, passes,
-                Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text));
+                Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text,
+                Preset.Text, rates.ToArray(), temperatures.ToArray()));
             worker = null;
             Options.IsEnabled = RunButton.IsEnabled = true;
             RunButton.Content = "Запустить";
