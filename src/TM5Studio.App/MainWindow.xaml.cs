@@ -56,14 +56,42 @@ public partial class MainWindow : Window
     Hardware info = Hardware.Empty("Чтение оборудования…");
     HardwareWindow? details;
     SensorWindow? sensors;
-    string package = "";
+    double? package;
+    RunCapture? capture;
+    bool sessionTemperatureObserved;
+    double? lastPeak;
+    RunHistoryWindow? historyWindow;
+    void ShowHistory(object sender, RoutedEventArgs e)
+    {
+        if (historyWindow != null)
+        {
+            historyWindow.WindowState = WindowState.Normal;
+            historyWindow.Activate();
+            return;
+        }
+        var window = new RunHistoryWindow(Path.Combine(Engine.Data, "Runs")) { Owner = this };
+        historyWindow = window;
+        window.Closed += (_, _) => historyWindow = null;
+        window.Show();
+    }
     void ShowSensors(object sender, RoutedEventArgs e)
     {
         if (sensors != null) { sensors.WindowState = WindowState.Normal; sensors.Activate(); return; }
         var current = new SensorWindow { Owner = this };
         sensors = current;
-        current.Package += text => { if (sensors == current) { package = text; temperatureAge.Restart(); UpdateTemperature(); } };
-        current.Closed += (_, _) => { sensors = null; package = ""; UpdateTemperature(); };
+        current.Package += value =>
+        {
+            if (sensors != current) return;
+            package = value;
+            temperatureAge.Restart();
+            if (capture != null && vm.Clock.IsRunning)
+            {
+                sessionTemperatureObserved = true;
+                capture.ObserveTemperature(value);
+            }
+            UpdateTemperature();
+        };
+        current.Closed += (_, _) => { sensors = null; package = null; UpdateTemperature(); };
         current.Show();
     }
     Telemetry? telemetry;
@@ -155,7 +183,12 @@ public partial class MainWindow : Window
         UpdateTemperature();
         var ram = vm.Measure();
         var (cpu, pages) = telemetry?.Sample() ?? (null, null);
-        CpuValue.Text = cpu is double load ? $"{load:F0} %" + package : "—" + package;
+        CpuValue.Text = cpu is double load ? $"{load:F0} %" : "—";
+        TempValue.Text = package is double current ? $"{current:F0} °C" : "—";
+        TempGraph.Update(now, package);
+        if (vm.Clock.IsRunning)
+            capture?.Observe(vm.Clock.Elapsed.TotalSeconds, sessionTemperatureObserved ? package : null, ram * 100);
+        ShowTemperaturePeak();
         CpuDetail.Text = info.Processor.Replace("(R)", "").Replace("(TM)", "");
         CpuDetail.ToolTip = info.Processor + " · " + info.Cores;
         CpuPeak.Text = "Пик  " + CpuGraph.Update(now, cpu) + (CpuGraph.HasData ? " %" : "");
@@ -169,6 +202,14 @@ public partial class MainWindow : Window
         if (!vm.Idle) Read(false);
         vm.Refresh();
     }
+    void ShowTemperaturePeak()
+    {
+        var peak = capture == null ? lastPeak : capture.MaxCpuCelsius;
+        TempPeak.Text = peak is double value ? $"Макс. {value:F1} °C" : "Макс. —";
+        TempDetail.Text = capture != null ? "За текущий тест" :
+            lastPeak.HasValue ? "За последний тест" : "Опрос включается вручную";
+    }
+
     void ShowState(string text, bool warning = false)
     {
         Status.Text = text;
@@ -217,7 +258,7 @@ public partial class MainWindow : Window
         Action.IsEnabled = false;
         ShowState("Остановка…", true);
     }
-    void Read(bool ended, int exit = 0)
+    Result Read(bool ended, int exit = 0)
     {
         Logs.IsEnabled = Directory.Exists(Engine.Folder(id));
         try
@@ -236,7 +277,7 @@ public partial class MainWindow : Window
             if (exit != 3) Notify(Result.Fault);
             ConsoleBox.AppendText("\n" + (exit == 3 ? "Запуск отменён или TM5 уже работает." : "Проверьте файлы TM5 и права доступа. Код запуска " + exit));
             ShowState("Сбой запуска", true);
-            return;
+            return exit == 3 ? Result.Unknown : Result.Fault;
         }
         Notify(result);
         if (result is Result.Completed or Result.Passed && !sessionComplete)
@@ -244,7 +285,7 @@ public partial class MainWindow : Window
             sessionComplete = true;
             DrawSequence(null, true);
         }
-        if (stopping && !ended) { ShowState("Остановка…", true); return; }
+        if (stopping && !ended) { ShowState("Остановка…", true); return result; }
         ShowState(result switch
         {
             Result.Completed => "Завершено",
@@ -256,12 +297,15 @@ public partial class MainWindow : Window
             Result.Waiting => "Ожидание TM5",
             _ => "Нет результата"
         }, result is Result.Errors or Result.Fault or Result.Unknown);
+        return result;
     }
     async void Toggle(object sender, RoutedEventArgs e)
     {
         if (!vm.Idle) { RequestStop(); return; }
         if (Engine.Busy()) { MessageBox.Show("TM5 уже запущен. Закройте его перед новым тестом."); return; }
         if (MessageBox.Show(this, $"{Profile.SelectedItem} · {Duration.SelectedItem} минимум\n{Mode.SelectedItem}\n\nTM5 может занять большую часть доступной памяти. Сохраните работу. Запустить тест?", "TM5 Studio", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var finalResult = Result.Unknown;
+        bool saveRun = false;
         try
         {
             Engine.Check(vm.Location, Profile.SelectedIndex);
@@ -297,8 +341,14 @@ public partial class MainWindow : Window
                 using var host = Process.Start(info)!;
                 ShowOriginal.IsEnabled = true;
                 vm.Clock.Restart();
+                sessionTemperatureObserved = false;
+                capture = new RunCapture(id, DateTimeOffset.UtcNow, Profile.SelectedItem!.ToString()!);
+                capture.Observe(0, null, vm.Measure() * 100);
+                ShowTemperaturePeak();
                 await host.WaitForExitAsync();
-                Read(true, host.ExitCode);
+                vm.Clock.Stop();
+                saveRun = host.ExitCode != 3 && Directory.Exists(Engine.Folder(id));
+                finalResult = Read(true, host.ExitCode);
             }
             finally
             {
@@ -315,6 +365,21 @@ public partial class MainWindow : Window
         finally
         {
             vm.Clock.Stop();
+            if (capture is { } recorded && saveRun)
+            {
+                lastPeak = recorded.MaxCpuCelsius;
+                try
+                {
+                    RunHistory.Save(Engine.Folder(id), recorded.Finish(vm.Clock.Elapsed.TotalSeconds, finalResult));
+                    historyWindow?.Reload();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    ConsoleBox.AppendText("\nИсторию показаний сохранить не удалось: " + ex.Message);
+                }
+            }
+            capture = null;
+            ShowTemperaturePeak();
             ShowOriginal.IsEnabled = false;
             windows?.Dispose();
             windows = null;

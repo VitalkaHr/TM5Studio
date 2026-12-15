@@ -27,8 +27,8 @@ public partial class MainWindow
 
     void UpdateTemperature()
     {
-        if (temperatureAge.Elapsed.TotalSeconds > 5) package = "";
-        SessionCpu.Content = package.Length > 0 ? package.Trim(' ', '·') :
+        if (temperatureAge.Elapsed.TotalSeconds > 5) package = null;
+        SessionCpu.Content = package is double cpu ? $"{cpu:F0} °C" :
             sensors?.Polling == true ? "—" : "Включить";
     }
 

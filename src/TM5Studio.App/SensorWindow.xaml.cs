@@ -13,7 +13,7 @@ public partial class SensorWindow : Window
     readonly Dictionary<string, Row> rows = new();
     readonly Stopwatch clock = Stopwatch.StartNew();
     CancellationTokenSource? active;
-    public event Action<string>? Package;
+    public event Action<double?>? Package;
     public SensorWindow()
     {
         InitializeComponent();
@@ -57,7 +57,7 @@ public partial class SensorWindow : Window
         {
             active = null;
             Connect.Content = "Включить опрос";
-            Package?.Invoke("");
+            Package?.Invoke(null);
             foreach (var row in rows.Values) row.Current.Text = "—";
         }
     }
@@ -76,7 +76,7 @@ public partial class SensorWindow : Window
             row.Update(sample.Value, now);
         }
         var cpu = samples.FirstOrDefault(x => x.Unit == "°C" && x.Name == "CPU Package");
-        Package?.Invoke(cpu == null ? "" : $"  ·  {cpu.Value:F0} °C");
+        Package?.Invoke(cpu?.Value);
         Hint.Text = $"Датчиков с показаниями: {samples.Length}     •     Обновлено {DateTime.Now:HH:mm:ss}" +
             (cpu == null ? "     •     CPU Package недоступен" : "");
     }

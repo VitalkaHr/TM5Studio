@@ -1,8 +1,16 @@
-param([string]$Dotnet='dotnet',[switch]$Personal)
+param([string]$Dotnet='dotnet',[switch]$Personal,[switch]$Versioned)
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 & "$PSScriptRoot\prepare-libs.ps1"
-$target=Join-Path $PSScriptRoot ('release\TM5Studio-'+$(if($Personal){'Personal'}else{'Portable'}))
+$flavor=if($Personal){'Personal'}else{'Portable'}
+$name="TM5Studio-$flavor"
+if($Versioned){
+    [xml]$props=Get-Content 'Directory.Build.props' -Raw
+    $version=$props.Project.PropertyGroup.Version
+    if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid project version'}
+    $name="TM5Studio-$version-win-x64-$flavor"
+}
+$target=Join-Path $PSScriptRoot "release\$name"
 & $Dotnet publish src/TM5Studio.App -c Release -r win-x64 --self-contained true -o $target -p:PublishSingleFile=false -p:DebugType=None
 if($LASTEXITCODE){throw 'Publish failed'}
 New-Item -Type File -Path "$target\portable.flag" -Force | Out-Null

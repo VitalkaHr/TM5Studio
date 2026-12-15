@@ -117,6 +117,7 @@ class Tests
         var window = new MainWindow();
         window.Show();
         window.UpdateLayout();
+        CheckRunHistory();
         if (args.Contains("--live"))
         {
             var frame = new System.Windows.Threading.DispatcherFrame();
@@ -142,13 +143,13 @@ class Tests
             details.Close();
         }
         var sensors = new SensorWindow();
-        string? cpu = null;
-        sensors.Package += text => cpu = text;
+        double? cpu = null;
+        sensors.Package += value => cpu = value;
         sensors.Show();
         sensors.UpdateRows([new Reading("cpu", "Test", "CPU Package", "°C", 42)]);
-        Check(cpu != null && cpu.Contains("42"), "CPU package shown");
+        Check(cpu == 42, "CPU package arrives as numeric sample");
         sensors.UpdateRows([]);
-        Check(cpu == "", "missing sensor cleared");
+        Check(cpu == null, "missing sensor cleared");
         sensors.Close();
         if (args.Contains("--sensor-preview"))
         {
@@ -162,8 +163,58 @@ class Tests
         }
         Save(window, "preview.png");
         Check(((Button)window.FindName("Action")).IsEnabled == (source != null) && ((Dashboard)window.DataContext).Free != "—", "dashboard ready");
+        var temperatureGraph = (Trend)window.FindName("TempGraph");
+        temperatureGraph.Update(1, 42);
+        temperatureGraph.Update(2, 44);
+        Check(temperatureGraph.IsVisible && temperatureGraph.HasData, "main window temperature chart");
         window.Close();
     }
+    static void CheckRunHistory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "TM5Studio-History-" + Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        var start = DateTimeOffset.UtcNow;
+        var capture = new RunCapture(id, start, "Demo");
+        capture.Observe(0, null, 0);
+        capture.Observe(1, 73.2, 87.6);
+        capture.ObserveTemperature(82.5);
+        capture.Observe(2, double.NaN, 140);
+        for (int i = 3; i <= 8000; i++) capture.Observe(i, 54, 60);
+        var run = capture.Finish(8001, Result.Stopped);
+        Check(run.MaxCpuCelsius == 82.5 && run.MaxRamPercent == 87.6, "session peaks survive long test and invalid samples");
+        Check(run.Samples.Length <= RunCapture.SampleLimit && run.SampleIntervalSeconds >= 2 &&
+            run.Samples[0] == new RunPoint(0, null, 0) && run.Samples[^1].Second >= 7994, "bounded timeline retains start and latest data");
+        var missing = new RunCapture(Guid.NewGuid(), start.AddMinutes(-1), "No sensors");
+        missing.Observe(0, null, 0);
+        missing.Observe(1, 151, -1);
+        var missingRun = missing.Finish(2, Result.Passed);
+        Check(missingRun.MaxCpuCelsius == null && missingRun.MaxRamPercent == 0 &&
+            missingRun.Samples[1] == new RunPoint(1, null, null), "missing sensor is not zero");
+        try
+        {
+            RunHistory.Save(Path.Combine(root, id.ToString("N")), run);
+            RunHistory.Save(Path.Combine(root, missingRun.Id.ToString("N")), missingRun);
+            var unreadable = Path.Combine(root, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(unreadable);
+            File.WriteAllText(Path.Combine(unreadable, "telemetry.json"), "{truncated");
+            Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N")));
+            var saved = RunHistory.Load(root);
+            Check(saved.Count == 2 && saved[0].Id == id && saved[0].Result == Result.Stopped &&
+                saved[0].MaxCpuCelsius == 82.5 && saved[0].Samples.SequenceEqual(run.Samples),
+                "history round trip, ordering, legacy and corrupt run directories");
+            var viewer = new RunHistoryWindow(root);
+            viewer.Show();
+            viewer.UpdateLayout();
+            Check(((ListBox)viewer.FindName("Runs")).Items.Count == 2 &&
+                ((RunChart)viewer.FindName("CpuChart")).IsVisible &&
+                ((TextBlock)viewer.FindName("CpuTitle")).Text.Contains("82"), "history UI draws selected run");
+            ((ListBox)viewer.FindName("Runs")).SelectedIndex = 1;
+            Check(((TextBlock)viewer.FindName("CpuTitle")).Text.Contains("нет данных"), "history UI missing sensor");
+            viewer.Close();
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     static void Save(Window window, string filename)
     {
         var panel = (FrameworkElement)window.Content;
