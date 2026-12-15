@@ -20,6 +20,7 @@ partial class Tests
             var id = Guid.Parse(Path.GetFileName(folder));
             var capture = new RunCapture(id, DateTimeOffset.UtcNow, "Interrupted");
             capture.Observe(0, 76, 80);
+            capture.Errors.Observe(0, new TestProgress(1, 1, 1, 2, 10), [4]);
             var checkpoint = new RunCheckpoint(folder);
             checkpoint.Tick(capture, 0);
             checkpoint.PendingWrite.GetAwaiter().GetResult();
@@ -137,6 +138,7 @@ partial class Tests
         window.Show();
         window.UpdateLayout();
         CheckRunHistory();
+        CheckDiagnostics(args.Contains("--history-preview"));
         CheckRecovery();
         CheckBackground();
         if (args.Contains("--live"))
@@ -233,7 +235,7 @@ partial class Tests
             start.ArgumentList.Add(other);
             using var child = Process.Start(start)!;
             Check(child.WaitForExit(15000) && child.ExitCode == 0 &&
-                RunHistory.Load(root).Any(r => r.Result == Result.Interrupted && r.MaxCpuCelsius == 76),
+                RunHistory.Load(root).Any(r => r.Result == Result.Interrupted && r.MaxCpuCelsius == 76 && r.Diagnostics?.Counter == 2),
                 "recover checkpoint after writer process exits");
             foreach (var bad in new[] { run with { MaxCpuCelsius = -20 }, run with { MaxRamPercent = 101 },
                 run with { DurationSeconds = -1 }, run with { Result = (Result)999 },

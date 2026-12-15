@@ -6,6 +6,9 @@ namespace Studio;
 public class Trend : FrameworkElement
 {
     readonly History history = new();
+    readonly Queue<double> errors = new();
+    public void ClearErrors() { errors.Clear(); InvalidateVisual(); }
+    public void MarkError(double time) => errors.Enqueue(time);
     double now;
     public bool HasData => history.Peak.HasValue;
     static readonly Pen GridPen = FrozenPen(new SolidColorBrush(Color.FromArgb(25, 190, 210, 240)), 1);
@@ -38,6 +41,7 @@ public class Trend : FrameworkElement
     {
         now = time;
         history.Add(now, value);
+        while (errors.TryPeek(out var t) && now - t > History.Seconds) errors.Dequeue();
         InvalidateVisual();
         return history.Peak?.ToString("N0") ?? "—";
     }
@@ -74,6 +78,11 @@ public class Trend : FrameworkElement
             if (previous is Point final) ctx.LineTo(new(final.X, height + 2), false, false);
         }
         dc.DrawGeometry(fill, stroke, shape);
+        foreach (var time in errors)
+        {
+            double x = width * (1 - (now - time) / History.Seconds);
+            dc.DrawRectangle(Brushes.Salmon, null, new Rect(Math.Max(0, x - 1), 2, 2, height));
+        }
         if (previous is Point latest && now - last < 1.5) dc.DrawEllipse(Ink, null, latest, 3, 3);
     }
 }

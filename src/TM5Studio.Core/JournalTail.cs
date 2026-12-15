@@ -16,6 +16,8 @@ public sealed class JournalTail
     int boundarySize;
     string pending = "";
     Result known = Result.Waiting;
+    public event Action? Reset;
+    public event Action<string>? Lines;
     public string Display { get; private set; } = "";
 
     public bool Update(string path, bool ended)
@@ -26,6 +28,7 @@ public sealed class JournalTail
         bool reset = stamp != created || length < offset || !MatchesBoundary(file);
         if (reset)
         {
+            Reset?.Invoke();
             created = stamp;
             decoder.Reset();
             known = Result.Waiting;
@@ -54,7 +57,12 @@ public sealed class JournalTail
             }
             var block = pending + text;
             int split = ended && offset == length ? block.Length : block.LastIndexOf('\n') + 1;
-            if (split > 0) Merge(Journal.Read(block[..split], false));
+            if (split > 0)
+            {
+                var lines = block[..split];
+                Merge(Journal.Read(lines, false));
+                Lines?.Invoke(lines);
+            }
             pending = block[split..];
             if (pending.Length > DisplayLimit)
             {

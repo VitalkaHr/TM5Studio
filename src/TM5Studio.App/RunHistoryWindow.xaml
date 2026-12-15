@@ -1,8 +1,21 @@
 <Window x:Class="Studio.RunHistoryWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Studio"
- Title="История тестирования • TM5 Studio" Width="870" Height="550" MinWidth="690" MinHeight="460"
+ Title="История тестирования • TM5 Studio" Width="970" Height="710" MinWidth="780" MinHeight="590"
  WindowStartupLocation="CenterOwner" Background="#0C1119" Foreground="#F2F6FB" FontFamily="Segoe UI" FontSize="14">
  <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#233147"/>
+   <Setter Property="Foreground" Value="#F2F6FB"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border CornerRadius="6" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#304760"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style TargetType="ListBoxItem">
    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
    <Setter Property="Foreground" Value="#F2F6FB"/>
@@ -18,10 +31,12 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
  </Window.Resources>
- <Grid Margin="20">
+ <Border Padding="20" Background="#0C1119">
+ <Grid>
   <Grid.ColumnDefinitions><ColumnDefinition Width="245"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
   <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,14">
+   <Button x:Name="Export" DockPanel.Dock="Right" Content="Сохранить отчёт…" Foreground="#53E4BA" IsEnabled="False" Padding="12,4" Margin="10,0,0,0" Click="ExportReport"/>
    <Button DockPanel.Dock="Right" Content="Обновить" Padding="12,4" Click="Refresh"/>
    <TextBlock Text="История тестирования" FontSize="22" FontWeight="SemiBold"/>
   </DockPanel>
@@ -40,7 +55,7 @@
    <Grid>
     <TextBlock x:Name="Empty" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Foreground="#B6C7DB"/>
     <Grid x:Name="Detail" Visibility="Collapsed">
-     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="186"/></Grid.RowDefinitions>
      <TextBlock x:Name="Summary" FontWeight="SemiBold" TextWrapping="Wrap"/>
      <DockPanel Grid.Row="1" Margin="0,12,0,0">
       <TextBlock x:Name="CpuTitle" DockPanel.Dock="Top" Foreground="#F8B86E" Margin="0,0,0,3"/>
@@ -54,8 +69,22 @@
       <TextBlock x:Name="EndTime" DockPanel.Dock="Right" Foreground="#B6C7DB"/>
       <TextBlock Text="00:00:00" Foreground="#B6C7DB"/>
      </DockPanel>
+     <Grid Grid.Row="4" Margin="0,10,0,0">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+      <DockPanel>
+       <ComboBox x:Name="SourcePicker" DockPanel.Dock="Right" SelectionChanged="SourceChanged" MinWidth="150" Padding="6,3" AutomationProperties.Name="Источник диагностики">
+        <ComboBoxItem Content="Счётчик окна"/>
+        <ComboBoxItem Content="Журнал TM5"/>
+       </ComboBox>
+       <TextBlock Text="Ошибки памяти" VerticalAlignment="Center" FontWeight="SemiBold"/>
+      </DockPanel>
+      <TextBlock Grid.Row="1" x:Name="Counts" Margin="0,5,0,0" Foreground="#F6AE98" TextWrapping="Wrap"/>
+      <TextBlock Grid.Row="2" x:Name="Statistics" Margin="0,4,0,6" Foreground="#B6C7DB" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      <ListBox Grid.Row="3" x:Name="Events" Background="#0F1621" BorderThickness="0" FontFamily="Consolas" FontSize="13" AutomationProperties.Name="Время обнаружения и ошибки"/>
+     </Grid>
     </Grid>
    </Grid>
   </Border>
  </Grid>
+ </Border>
 </Window>

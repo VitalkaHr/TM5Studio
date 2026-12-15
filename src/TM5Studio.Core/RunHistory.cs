@@ -5,10 +5,14 @@ namespace Studio;
 public sealed record RunPoint(double Second, double? CpuCelsius, double? RamPercent);
 
 public sealed record RunRecord(Guid Id, DateTimeOffset Started, string Profile, double DurationSeconds, Result Result,
-    double? MaxCpuCelsius, double? MaxRamPercent, double SampleIntervalSeconds, RunPoint[] Samples);
+    double? MaxCpuCelsius, double? MaxRamPercent, double SampleIntervalSeconds, RunPoint[] Samples)
+{
+    public ErrorTrace? Diagnostics { get; init; }
+}
 
 public sealed class RunCapture(Guid id, DateTimeOffset started, string profile)
 {
+    public ErrorTracker Errors { get; } = new();
     public const int SampleLimit = 3600;
     readonly List<RunPoint> samples = [];
     double interval = 1;
@@ -56,7 +60,7 @@ public sealed class RunCapture(Guid id, DateTimeOffset started, string profile)
     }
 
     public RunRecord Finish(double duration, Result result) =>
-        new(id, started, profile, duration, result, MaxCpuCelsius, MaxRamPercent, interval, samples.ToArray());
+        new(id, started, profile, duration, result, MaxCpuCelsius, MaxRamPercent, interval, samples.ToArray()) { Diagnostics = Errors.Snapshot() };
 }
 
 public static class RunHistory
@@ -98,7 +102,7 @@ public static class RunHistory
                 point.RamPercent is double ram && !(ram >= 0 && ram <= run.MaxRamPercent)) return false;
             previous = point.Second;
         }
-        return true;
+        return run.Diagnostics?.Valid(run.DurationSeconds) ?? true;
     }
 
     public static IReadOnlyList<RunRecord> Load(string runsFolder) => Load(runsFolder, CancellationToken.None);

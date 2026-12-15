@@ -6,12 +6,19 @@ namespace Studio;
 public sealed class RunChart : FrameworkElement
 {
     IReadOnlyList<RunPoint> samples = [];
+    IReadOnlyList<ErrorEvent> markers = [];
+    public void ShowErrors(IReadOnlyList<ErrorEvent> events)
+    {
+        markers = events;
+        InvalidateVisual();
+    }
     double duration = 1, interval = 1;
     public bool Temperature { get; set; }
     public Brush Ink { get; set; } = Brushes.White;
 
     public void ShowRun(RunRecord? run)
     {
+        markers = [];
         samples = run?.Samples ?? [];
         duration = Math.Max(1, run?.DurationSeconds ?? 0);
         interval = run?.SampleIntervalSeconds ?? 1;
@@ -54,5 +61,10 @@ public sealed class RunChart : FrameworkElement
             }
         }
         dc.DrawGeometry(null, pen, series);
+        foreach (var e in markers)
+        {
+            var x = 4 + width * Math.Clamp(e.Second / duration, 0, 1);
+            dc.DrawRectangle(Brushes.Salmon, null, new Rect(x - 1, 4, 2, height));
+        }
     }
 }

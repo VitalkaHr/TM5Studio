@@ -166,6 +166,8 @@ public partial class MainWindow : Window
     bool observedErrors, sessionComplete;
     void DisplayProgress(TestProgress? progress)
     {
+        if (vm.Clock.IsRunning && capture?.Errors.Observe(vm.Clock.Elapsed.TotalSeconds, progress, sequence) == true)
+            TempGraph.MarkError(uptime.Elapsed.TotalSeconds);
         CycleValue.Text = progress?.Cycle?.ToString() ?? "—";
         StepValue.Text = progress?.Position ?? "—";
         ErrorValue.Text = progress?.Errors?.ToString() ?? "—";
@@ -360,6 +362,16 @@ public partial class MainWindow : Window
             vm.Idle = false;
             stopping = false;
             journal = new();
+            TempGraph.ClearErrors();
+            journal.Reset += () => capture?.Errors.ResetJournal();
+            journal.Lines += lines =>
+            {
+                if (capture?.Errors.ReadLines(vm.Clock.Elapsed.TotalSeconds, lines) == true)
+                {
+                    observedErrors = true;
+                    TempGraph.MarkError(uptime.Elapsed.TotalSeconds);
+                }
+            };
             ConsoleBox.Text = "Ожидание журнала TM5…";
             Logs.IsEnabled = false;
             ShowState("Запуск…");

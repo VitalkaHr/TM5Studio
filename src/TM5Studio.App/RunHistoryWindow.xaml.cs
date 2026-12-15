@@ -75,6 +75,7 @@ public partial class RunHistoryWindow : Window
         var run = (Runs.SelectedItem as Row)?.Run;
         Empty.Visibility = run == null ? Visibility.Visible : Visibility.Collapsed;
         Detail.Visibility = run == null ? Visibility.Collapsed : Visibility.Visible;
+        Export.IsEnabled = run != null;
         if (run == null) return;
         Summary.Text = $"{ResultLabel(run.Result)} · {run.Profile}";
         if (run.Result == Result.Interrupted) Summary.Text += " · данные до последнего автосохранения";
@@ -83,5 +84,49 @@ public partial class RunHistoryWindow : Window
         EndTime.Text = TimeSpan.FromSeconds(Math.Clamp(run.DurationSeconds, 0, TimeSpan.FromDays(365).TotalSeconds)).ToString(@"hh\:mm\:ss");
         CpuChart.ShowRun(run);
         RamChart.ShowRun(run);
+        Counts.Text = DiagnosticReport.Counts(run.Diagnostics);
+        SourcePicker.IsEnabled = run.Diagnostics != null;
+        SourcePicker.SelectedIndex = run.Diagnostics is { Window.Length: 0, Journal.Length: > 0 } ? 1 : 0;
+        UpdateDiagnostics(run);
+    }
+
+    void SourceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Runs.SelectedItem is Row row) UpdateDiagnostics(row.Run);
+    }
+
+    void UpdateDiagnostics(RunRecord run)
+    {
+        bool log = SourcePicker.SelectedIndex == 1;
+        var trace = run.Diagnostics;
+        ErrorEvent[] events = trace == null ? [] : log ? trace.Journal : trace.Window;
+        CpuChart.ShowErrors(events);
+        CpuChart.ToolTip = "Красные линии — время обнаружения по выбранному источнику.";
+        Statistics.Text = trace == null ? "" : DiagnosticReport.Statistics(trace, log);
+        Events.ItemsSource = events.Select(item => DiagnosticReport.Line(item, log)).ToArray();
+        Events.ToolTip = log ? "Время Studio и время из строки журнала TM5. Прочерк означает отсутствие данных." :
+            "Время обнаружения и прирост счётчика. Цикл и шаг при опросе. Номер теста оценён по профилю.";
+    }
+
+    async void ExportReport(object sender, RoutedEventArgs e)
+    {
+        if (Runs.SelectedItem is not Row row) return;
+        var run = row.Run;
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "Текстовый отчёт (*.txt)|*.txt", DefaultExt = ".txt",
+            FileName = $"TM5Studio-{run.Started.LocalDateTime:yyyyMMdd-HHmmss}.txt",
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        var path = dialog.FileName;
+        try
+        {
+            await Task.Run(() => DiagnosticReport.Save(path, run, ResultLabel(run.Result)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            if (IsVisible) MessageBox.Show(this, "Не удалось записать отчёт. " + ex.Message, "TM5 Studio");
+        }
     }
 }
