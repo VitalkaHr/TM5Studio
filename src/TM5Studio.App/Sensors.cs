@@ -7,9 +7,27 @@ using Microsoft.Win32;
 
 namespace Studio;
 
-public record Reading(string Id, string Device, string Name, string Unit, double Value);
+public record Reading(string Id, string Device, string Name, string Unit, double Value)
+{
+    public bool? IsCpu { get; init; }
+}
 public static class Sensors
 {
+    static readonly string[] CpuNames = ["CPU Package", "Core (Tctl/Tdie)", "CPU (Tctl/Tdie)", "CPU Die (average)"];
+
+    public static Reading? CpuTemperature(Reading[] samples)
+    {
+        foreach (var name in CpuNames)
+        {
+            var match = samples.FirstOrDefault(x => x.Unit == "°C" && x.Value is > 0 and < 150 &&
+                string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase) &&
+                (x.IsCpu ?? (!x.Id.StartsWith('/') || x.Id.StartsWith("/amdcpu/", StringComparison.OrdinalIgnoreCase) ||
+                 x.Id.StartsWith("/intelcpu/", StringComparison.OrdinalIgnoreCase))));
+            if (match != null) return match;
+        }
+        return null;
+    }
+
     public static bool PawnPresent()
     {
         try { using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO"); return key != null; }
@@ -18,7 +36,8 @@ public static class Sensors
     public static string Pipe(Guid id) => "TM5Studio.Sensors." + id.ToString("N");
     public static int Run(string[] args)
     {
-        if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out var id)) return 1;
+        if (args.Length == 3 && args[2] != HelperAccount.Current) return HelperAccount.Mismatch;
+        if (args.Length is not (2 or 3) || !Guid.TryParseExact(args[1], "N", out var id)) return 1;
         try
         {
             using var pipe = new NamedPipeClientStream(".", Pipe(id), PipeDirection.Out, PipeOptions.None, TokenImpersonationLevel.Identification);
@@ -59,7 +78,7 @@ public static class Sensors
                     SensorType.Voltage when v > 0 => "В",
                     _ => ""
                 };
-                if (unit != "") rows.Add(new(s.Identifier.ToString(), hw.Name, s.Name, unit, v));
+                if (unit != "") rows.Add(new(s.Identifier.ToString(), hw.Name, s.Name, unit, v) { IsCpu = hw.HardwareType == HardwareType.Cpu });
             }
         }
         catch (Exception) {/* Keep other sensor groups available if one provider fails. */}

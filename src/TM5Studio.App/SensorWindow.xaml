@@ -6,7 +6,7 @@
     <TextBlock Text="Датчики" FontSize="23" FontWeight="SemiBold"/>
    </DockPanel>
    <TextBlock DockPanel.Dock="Top" x:Name="Hint" Margin="0,10,0,14" Foreground="#B4C4D8" TextWrapping="Wrap"/>
-   <TextBlock DockPanel.Dock="Bottom" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="#A0B0C4" Text="Графики температур за 60 с. Минимум, среднее и максимум за текущий опрос. Закрытие окна останавливает опрос."/>
+   <TextBlock DockPanel.Dock="Bottom" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="#A0B0C4" Text="Графики температур за 60 с. Минимум, среднее и максимум с момента открытия окна или старта опроса. После закрытия окна опрос продолжится в фоне."/>
    <Grid DockPanel.Dock="Top" Margin="12,0,32,8" TextElement.Foreground="#A0B0C4">
     <Grid.ColumnDefinitions><ColumnDefinition Width="2.5*"/><ColumnDefinition Width="1.25*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
     <TextBlock Text="Устройство и датчик"/><TextBlock Grid.Column="1" Text="График"/><TextBlock Grid.Column="2" TextAlignment="Right" Text="Сейчас"/><TextBlock Grid.Column="3" TextAlignment="Right" Text="Мин."/><TextBlock Grid.Column="4" TextAlignment="Right" Text="Среднее"/><TextBlock Grid.Column="5" TextAlignment="Right" Text="Макс."/>

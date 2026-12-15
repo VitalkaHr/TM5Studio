@@ -78,7 +78,7 @@ public partial class RunHistoryWindow : Window
         if (run == null) return;
         Summary.Text = $"{ResultLabel(run.Result)} · {run.Profile}";
         if (run.Result == Result.Interrupted) Summary.Text += " · данные до последнего автосохранения";
-        CpuTitle.Text = run.MaxCpuCelsius is double cpu ? $"CPU Package · 0–150 °C · максимум {cpu:F1} °C" : "CPU Package · нет данных датчика";
+        CpuTitle.Text = run.MaxCpuCelsius is double cpu ? $"CPU · 0–150 °C · максимум {cpu:F1} °C" : "CPU · нет данных датчика";
         RamTitle.Text = run.MaxRamPercent is double ram ? $"ОЗУ системы · 0–100 % · максимум {ram:F1} %" : "ОЗУ системы · нет данных";
         EndTime.Text = TimeSpan.FromSeconds(Math.Clamp(run.DurationSeconds, 0, TimeSpan.FromDays(365).TotalSeconds)).ToString(@"hh\:mm\:ss");
         CpuChart.ShowRun(run);

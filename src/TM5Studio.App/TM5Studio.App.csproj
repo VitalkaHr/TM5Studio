@@ -5,4 +5,5 @@
     <Reference Include="../../vendor/*.dll" Exclude="../../vendor/*MonoPosixHelper.dll" />
     <Content Include="../../vendor/*MonoPosixHelper.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="Tests"/></ItemGroup>
 </Project>

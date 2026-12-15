@@ -5,7 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Diagnostics;
-class Tests
+partial class Tests
 {
     static void Check(bool value, string label)
     {
@@ -26,6 +26,11 @@ class Tests
             if (checkpoint.Error != null) throw new IOException(checkpoint.Error);
             Environment.Exit(0); // No final save, the OS releases the marker.
         }
+        if (args is ["--sensors", var pipe, _])
+        {
+            FakeSensors(Guid.Parse(pipe));
+            return;
+        }
         var app = new Application();
         SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
         if (args.Contains("--portable-check"))
@@ -39,7 +44,7 @@ class Tests
         }
         if (args.Contains("--stub"))
         {
-            app.Run(new Window { Title = "TM5 Studio test stub", Width = 180, Height = 80, ShowActivated = false });
+            StubWindow(app);
             return;
         }
         var defaults = System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!;
@@ -105,15 +110,17 @@ class Tests
                 if (File.Exists(path)) Check(Journal.Read(File.ReadAllText(path), true) == sample.Item2, sample.Item1);
             }
         }
+        CheckCompatibility();
         using var stub = Process.Start(Environment.ProcessPath!, "--stub")!;
         using var stop = new ManualResetEvent(false);
         try
         {
             var watch = Task.Run(() => Engine.Watch(stub, stop));
-            Thread.Sleep(1500);
+            Check(SpinWait.SpinUntil(() => Tm5Window.Read(stub) == new TestProgress(2, 12, 32, 3, 61),
+                10000), "native Static fields in another process");
             Check(!stub.HasExited, "stub alive");
             stop.Set();
-            Check(watch.Wait(8000) && stub.ExitCode == 0, "graceful exit");
+            Check(watch.Wait(10000) && stub.ExitCode == 0, "graceful retry after refused close");
         }
         finally { if (!stub.HasExited) stub.Kill(); }
         var history = new History();
@@ -131,6 +138,7 @@ class Tests
         window.UpdateLayout();
         CheckRunHistory();
         CheckRecovery();
+        CheckBackground();
         if (args.Contains("--live"))
         {
             var frame = new System.Windows.Threading.DispatcherFrame();

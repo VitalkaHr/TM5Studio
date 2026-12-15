@@ -15,6 +15,7 @@ public record Preferences(string Folder, int Profile, int Time, int Mode, bool A
 public class Dashboard : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
+    public void RefreshElapsed() => PropertyChanged?.Invoke(this, new(nameof(Elapsed)));
     public void Refresh() => PropertyChanged?.Invoke(this, new(null));
     public string Location { get; set; } = "";
     public bool Idle { get; set; } = true;
@@ -79,22 +80,27 @@ public partial class MainWindow : Window
     void ShowSensors(object sender, RoutedEventArgs e)
     {
         if (sensors != null) { sensors.WindowState = WindowState.Normal; sensors.Activate(); return; }
-        var current = new SensorWindow { Owner = this };
-        sensors = current;
-        current.Package += value =>
+        sensors = new SensorWindow(monitor) { Owner = this };
+        sensors.Closed += (_, _) => sensors = null;
+        sensors.Show();
+    }
+    readonly SensorMonitor monitor = new();
+    void SensorChanged()
+    {
+        if (closed) return;
+        var cpu = Sensors.CpuTemperature(monitor.Latest);
+        package = cpu?.Value;
+        temperatureAge.Restart();
+        if (capture != null && vm.Clock.IsRunning)
         {
-            if (sensors != current) return;
-            package = value;
-            temperatureAge.Restart();
-            if (capture != null && vm.Clock.IsRunning)
-            {
-                sessionTemperatureObserved = true;
-                capture.Observe(vm.Clock.Elapsed.TotalSeconds, value, vm.Measure() * 100);
-            }
-            UpdateTemperature();
-        };
-        current.Closed += (_, _) => { sensors = null; package = null; UpdateTemperature(); };
-        current.Show();
+            sessionTemperatureObserved = true;
+            capture.Observe(vm.Clock.Elapsed.TotalSeconds, package, vm.Measure() * 100);
+        }
+        SessionCpu.ToolTip = monitor.Polling
+            ? (cpu?.Name ?? "Нет температуры CPU") + " · Нажмите для остановки опроса"
+            : "Запустить опрос с правами администратора";
+        TempDetail.ToolTip = monitor.Status.Length > 0 ? monitor.Status : cpu?.Name;
+        UpdateTemperature();
     }
     Telemetry? telemetry;
     bool closed;
@@ -121,7 +127,7 @@ public partial class MainWindow : Window
     EventWaitHandle? stop;
     Guid id;
     bool ready, stopping;
-    string log = "";
+    JournalTail journal = new();
     public MainWindow()
     {
         InitializeComponent();
@@ -132,15 +138,16 @@ public partial class MainWindow : Window
         vm.Location = Engine.RestorePath(pref?.Folder);
         if (Engine.Portable) VersionTag.Text += "  Portable";
         Profile.ItemsSource = Engine.Profiles;
-        Profile.SelectedIndex = pref != null && (uint)pref.Profile < Engine.Profiles.Length ? pref.Profile : Array.IndexOf(Engine.Profiles, "Universal 2 @ LMhz");
+        Profile.SelectedIndex = pref != null && (uint)pref.Profile < Engine.Profiles.Length ? pref.Profile : Math.Max(0, Array.IndexOf(Engine.Profiles, "Universal 2 @ LMhz"));
         Duration.ItemsSource = Engine.Minutes.Select(m => $"{m} мин").ToArray();
         Duration.SelectedIndex = pref != null && (uint)pref.Time < Engine.Minutes.Length ? pref.Time : 1;
         Mode.ItemsSource = new[] { "VirtualAlloc  ·  без AWE", "Авто  ·  настройки TM5" };
         Mode.SelectedIndex = pref?.Mode == 1 ? 1 : 0;
         AutoMinimize.IsChecked = pref?.AutoMinimize ?? true;
         Sounds.IsChecked = pref?.Sounds ?? true;
+        monitor.Changed += SensorChanged;
         Loaded += StartMonitoring;
-        Closed += (_, _) => { closed = true; timer.Stop(); telemetry?.Dispose(); };
+        Closed += (_, _) => { closed = true; monitor.Stop(); timer.Stop(); telemetry?.Dispose(); };
         Logs.IsEnabled = false;
         ready = true;
         Validate();
@@ -212,14 +219,16 @@ public partial class MainWindow : Window
         PagesPeak.Text = "Пик  " + PagesGraph.Update(now, pages);
         if (lastUpdate.IsRunning && lastUpdate.Elapsed.TotalSeconds > 3) DisplayProgress(null);
         if (!vm.Idle && vm.Clock.IsRunning) Read(false);
-        vm.Refresh();
+        vm.RefreshElapsed();
     }
     void ShowTemperaturePeak()
     {
         var peak = capture == null ? lastPeak : capture.MaxCpuCelsius;
         TempPeak.Text = peak is double value ? $"Макс. {value:F1} °C" : "Макс. —";
         TempDetail.Text = capture != null ? "За текущий тест" :
-            lastPeak.HasValue ? "За последний тест" : "Опрос включается вручную";
+            lastPeak.HasValue ? "За последний тест" :
+            monitor.Polling ? Sensors.CpuTemperature(monitor.Latest)?.Name ?? "Опрос включён" :
+            monitor.Status.Length > 0 ? monitor.Status : "Опрос включается вручную";
     }
 
     void ShowState(string text, bool warning = false)
@@ -266,6 +275,8 @@ public partial class MainWindow : Window
     {
         if (stop == null) return;
         stopping = true;
+        minimizePending = false;
+        windows?.Show();
         stop.Set();
         Action.IsEnabled = false;
         ShowState("Остановка…", true);
@@ -273,21 +284,33 @@ public partial class MainWindow : Window
     Result Read(bool ended, int exit = 0)
     {
         Logs.IsEnabled = Directory.Exists(Engine.Folder(id));
+        bool readable = true;
         try
         {
-            var next = Engine.Log(id);
-            if (next != log) { log = next; ConsoleBox.Text = log; ConsoleBox.ScrollToEnd(); }
+            if (journal.Update(Path.Combine(Engine.Folder(id), "Log.txt"), ended))
+            {
+                ConsoleBox.Text = journal.Display;
+                ConsoleBox.ScrollToEnd();
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            readable = false;
             if (ended) ConsoleBox.Text = "Журнал недоступен. Результат не подтверждён.";
         }
-        var result = Journal.Read(log, ended, stopping, File.Exists(Path.Combine(Engine.Folder(id), "Crash.log")));
+        var result = journal.Outcome(ended, stopping, File.Exists(Path.Combine(Engine.Folder(id), "Crash.log")));
+        if (!readable && ended && result is Result.Passed or Result.Completed) result = Result.Unknown;
         if (observedErrors && result != Result.Fault) result = Result.Errors;
         if (ended && exit != 0)
         {
             if (exit != 3) Notify(Result.Fault);
-            ConsoleBox.AppendText("\n" + (exit == 3 ? "Запуск отменён или TM5 уже работает." : "Проверьте файлы TM5 и права доступа. Код запуска " + exit));
+            var message = exit switch
+            {
+                HelperAccount.Mismatch => HelperAccount.Message,
+                3 => "Запуск отменён или TM5 уже работает.",
+                _ => "Проверьте файлы TM5 и права доступа. Код запуска " + exit
+            };
+            ConsoleBox.AppendText("\n" + message);
             ShowState("Сбой запуска", true);
             return exit == 3 ? Result.Unknown : Result.Fault;
         }
@@ -297,7 +320,7 @@ public partial class MainWindow : Window
             sessionComplete = true;
             DrawSequence(null, true);
         }
-        if (stopping && !ended) { ShowState("Остановка…", true); return result; }
+        if (stopping && !ended) { ShowState("Остановка… Проверьте окно TM5", true); return result; }
         ShowState(result switch
         {
             Result.Completed => "Завершено",
@@ -336,7 +359,7 @@ public partial class MainWindow : Window
             stop = new EventWaitHandle(false, EventResetMode.ManualReset, Engine.Signal(id));
             vm.Idle = false;
             stopping = false;
-            log = "";
+            journal = new();
             ConsoleBox.Text = "Ожидание журнала TM5…";
             Logs.IsEnabled = false;
             ShowState("Запуск…");
@@ -344,7 +367,7 @@ public partial class MainWindow : Window
             Action.Background = Brushes.LightSalmon;
             vm.Refresh();
             var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
-            foreach (var arg in new[] { "--host", id.ToString("N"), Profile.SelectedIndex.ToString(), Engine.Minutes[Duration.SelectedIndex].ToString(), Mode.SelectedIndex == 0 ? "10" : "9", vm.Location })
+            foreach (var arg in new[] { "--host", id.ToString("N"), Profile.SelectedIndex.ToString(), Engine.Minutes[Duration.SelectedIndex].ToString(), Mode.SelectedIndex == 0 ? "10" : "9", vm.Location, HelperAccount.Current })
                 info.ArgumentList.Add(arg);
             using var cancel = new CancellationTokenSource();
             var feed = ProgressFeed.Receive(id, DisplayProgress, cancel.Token);

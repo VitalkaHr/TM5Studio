@@ -1,7 +1,4 @@
 using System.Diagnostics;
-using System.IO;
-using System.IO.Pipes;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,78 +9,62 @@ public partial class SensorWindow : Window
 {
     readonly Dictionary<string, Row> rows = new();
     readonly Stopwatch clock = Stopwatch.StartNew();
-    CancellationTokenSource? active;
+    readonly SensorMonitor monitor;
     public event Action<double?>? Package;
-    public SensorWindow()
+    public SensorWindow() : this(new SensorMonitor()) { Closed += (_, _) => monitor.Stop(); }
+    public SensorWindow(SensorMonitor monitor)
     {
+        this.monitor = monitor;
         InitializeComponent();
         Hint.Text = (Sensors.PawnPresent() ? "PawnIO установлен. " : "PawnIO не найден. Часть датчиков может быть недоступна. ") +
             "Для опроса нужны права администратора. Драйверы не устанавливаются.";
-        Closed += (_, _) => active?.Cancel();
+        monitor.Changed += RefreshMonitor;
+        Closed += (_, _) => monitor.Changed -= RefreshMonitor;
+        if (Polling || monitor.Status.Length > 0) RefreshMonitor();
     }
-    public bool Polling => active != null;
+    public bool Polling => monitor.Polling;
     public void StartPolling()
     {
-        if (!Polling) Toggle(this, new RoutedEventArgs());
+        if (!Polling) _ = monitor.ToggleAsync();
     }
-    async void Toggle(object sender, RoutedEventArgs e)
+    async void Toggle(object sender, RoutedEventArgs e) => await monitor.ToggleAsync();
+    void RefreshMonitor()
     {
-        if (active != null) { active.Cancel(); return; }
-        using var cancel = new CancellationTokenSource();
-        active = cancel;
-        var id = Guid.NewGuid();
-        try
+        Connect.Content = Polling ? "Остановить" : "Включить опрос";
+        if (Polling && monitor.Status.Length > 0)
         {
-            using var pipe = new NamedPipeServerStream(Sensors.Pipe(id), PipeDirection.In, 1, PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            var info = new ProcessStartInfo(Environment.ProcessPath!, "--sensors " + id.ToString("N")) { UseShellExecute = true, Verb = "runas" };
-            using var process = Process.Start(info)!;
-            Connect.Content = "Остановить";
-            Hint.Text = "Поиск доступных датчиков…";
-            rows.Clear(); Rows.Children.Clear(); clock.Restart();
-            cancel.CancelAfter(TimeSpan.FromSeconds(90));
-            await pipe.WaitForConnectionAsync(cancel.Token);
-            using var input = new StreamReader(pipe);
-            while (await input.ReadLineAsync(cancel.Token) is string line)
-            {
-                cancel.CancelAfter(TimeSpan.FromSeconds(30));
-                UpdateRows(JsonSerializer.Deserialize<Reading[]>(line) ?? []);
-            }
-            Hint.Text = "Процесс опроса завершился.";
+            rows.Clear();
+            Rows.Children.Clear();
+            clock.Restart();
         }
-        catch (OperationCanceledException) { Hint.Text = "Опрос остановлен или время ожидания истекло."; }
-        catch (Exception ex) { Hint.Text = "Опрос недоступен. " + ex.Message; }
-        finally
-        {
-            active = null;
-            Connect.Content = "Включить опрос";
-            Package?.Invoke(null);
-            foreach (var row in rows.Values) row.Current.Text = "—";
-        }
+        UpdateRows(monitor.Latest);
+        if (monitor.Status.Length > 0) Hint.Text = monitor.Status;
     }
     public void UpdateRows(Reading[] samples)
     {
         var now = clock.Elapsed.TotalSeconds;
         foreach (var row in rows.Values) row.Current.Text = "—";
-        foreach (var sample in samples.OrderBy(x => x.Unit != "°C").ThenBy(x => x.Name != "CPU Package").ThenBy(x => x.Device).ThenBy(x => x.Name))
+        var cpu = Sensors.CpuTemperature(samples);
+        foreach (var sample in samples)
         {
             if (!rows.TryGetValue(sample.Id, out var row))
             {
                 row = new Row(sample);
                 rows.Add(sample.Id, row);
-                Rows.Children.Add(row.Panel);
+                int index = rows.Values.Count(other => other.Order.CompareTo(row.Order) < 0);
+                Rows.Children.Insert(index, row.Panel);
             }
             row.Update(sample.Value, now);
         }
-        var cpu = samples.FirstOrDefault(x => x.Unit == "°C" && x.Name == "CPU Package");
         Package?.Invoke(cpu?.Value);
         Hint.Text = $"Датчиков с показаниями: {samples.Length}     •     Обновлено {DateTime.Now:HH:mm:ss}" +
-            (cpu == null ? "     •     CPU Package недоступен" : "");
+            (cpu == null ? "     •     Температура CPU недоступна" : "");
     }
 
     sealed class Row
     {
         public readonly Border Panel = new() { Background = new SolidColorBrush(Color.FromRgb(21, 29, 41)), CornerRadius = new(8), Padding = new(12, 7, 12, 7), Margin = new(0, 0, 4, 4) };
+        public readonly (bool OtherUnit, bool OtherSensor, string Device, string Name, string Id) Order;
         readonly Trend? graph;
         readonly string format;
         readonly TextBlock[] fields = Enumerable.Range(0, 4).Select(_ => new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right }).ToArray();
@@ -92,6 +73,7 @@ public partial class SensorWindow : Window
         long count;
         public Row(Reading sample)
         {
+            Order = (sample.Unit != "°C", Sensors.CpuTemperature([sample]) == null, sample.Device, sample.Name, sample.Id);
             format = sample.Unit == "В" ? "F3" : sample.Unit == "Вт" ? "F2" : "F1";
             var grid = new Grid();
             Panel.Child = grid;

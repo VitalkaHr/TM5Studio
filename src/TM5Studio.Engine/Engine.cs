@@ -79,7 +79,8 @@ public static class Engine
     {
         try
         {
-            if (args.Length != 6 || !Guid.TryParseExact(args[1], "N", out var id)
+            if (args.Length == 7 && args[6] != HelperAccount.Current) return HelperAccount.Mismatch;
+            if (args.Length is not (6 or 7) || !Guid.TryParseExact(args[1], "N", out var id)
                 || !int.TryParse(args[2], out int profile) || !int.TryParse(args[3], out int minutes)
                 || !Minutes.Contains(minutes) || args[4] is not ("9" or "10")) return 2;
             using var stop = EventWaitHandle.OpenExisting(Signal(id));
@@ -111,15 +112,19 @@ public static class Engine
 
     static void Watch(Process process, WaitHandle stop, WindowSignals? windows)
     {
-        bool closeSent = false;
+        var sinceClose = new Stopwatch();
         while (!process.WaitForExit(350))
         {
             try { windows?.Apply(process); }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             { /* Window may have disappeared while the process was exiting. */ }
-            if (closeSent || !stop.WaitOne(0)) continue;
-            process.Refresh();
-            closeSent = process.CloseMainWindow();
+            if (!stop.WaitOne(0) || sinceClose.IsRunning && sinceClose.Elapsed < TimeSpan.FromSeconds(3)) continue;
+            try
+            {
+                process.Refresh();
+                if (process.CloseMainWindow()) sinceClose.Restart();
+            }
+            catch (InvalidOperationException) when (process.HasExited) { return; }
         }
     }
 }

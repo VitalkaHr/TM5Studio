@@ -19,17 +19,18 @@ public partial class MainWindow
     SessionAlerts alerts = new();
     bool minimizePending;
 
-    void EnablePackage(object sender, RoutedEventArgs e)
+    async void EnablePackage(object sender, RoutedEventArgs e)
     {
-        ShowSensors(sender, e);
-        sensors?.StartPolling();
+        await monitor.ToggleAsync();
+        if (!closed && monitor.Status == HelperAccount.Message)
+            MessageBox.Show(this, monitor.Status, "TM5 Studio");
     }
 
     void UpdateTemperature()
     {
         if (temperatureAge.Elapsed.TotalSeconds > 5) package = null;
         SessionCpu.Content = package is double cpu ? $"{cpu:F0} °C" :
-            sensors?.Polling == true ? "—" : "Включить";
+            monitor.Polling ? "Остановить" : "Включить";
     }
 
     void RestoreOriginal(object sender, RoutedEventArgs e)
