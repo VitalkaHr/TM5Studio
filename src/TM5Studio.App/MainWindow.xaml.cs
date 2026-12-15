@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 namespace Studio;
 
-public record Preferences(string Folder, int Profile, int Time, int Mode);
+public record Preferences(string Folder, int Profile, int Time, int Mode, bool AutoMinimize = true, bool Sounds = true);
 
 public class Dashboard : INotifyPropertyChanged
 {
@@ -62,8 +62,8 @@ public partial class MainWindow : Window
         if (sensors != null) { sensors.WindowState = WindowState.Normal; sensors.Activate(); return; }
         var current = new SensorWindow { Owner = this };
         sensors = current;
-        current.Package += text => { if (sensors == current) package = text; };
-        current.Closed += (_, _) => { sensors = null; package = ""; };
+        current.Package += text => { if (sensors == current) { package = text; temperatureAge.Restart(); UpdateTemperature(); } };
+        current.Closed += (_, _) => { sensors = null; package = ""; UpdateTemperature(); };
         current.Show();
     }
     Telemetry? telemetry;
@@ -107,6 +107,8 @@ public partial class MainWindow : Window
         Duration.SelectedIndex = pref != null && (uint)pref.Time < Engine.Minutes.Length ? pref.Time : 1;
         Mode.ItemsSource = new[] { "VirtualAlloc  ·  без AWE", "Авто  ·  настройки TM5" };
         Mode.SelectedIndex = pref?.Mode == 1 ? 1 : 0;
+        AutoMinimize.IsChecked = pref?.AutoMinimize ?? true;
+        Sounds.IsChecked = pref?.Sounds ?? true;
         Loaded += StartMonitoring;
         Closed += (_, _) => { closed = true; timer.Stop(); telemetry?.Dispose(); };
         Logs.IsEnabled = false;
@@ -124,7 +126,7 @@ public partial class MainWindow : Window
     }
 
     readonly Stopwatch lastUpdate = new();
-    bool observedErrors;
+    bool observedErrors, sessionComplete;
     void DisplayProgress(TestProgress? progress)
     {
         CycleValue.Text = progress?.Cycle?.ToString() ?? "—";
@@ -132,7 +134,17 @@ public partial class MainWindow : Window
         ErrorValue.Text = progress?.Errors?.ToString() ?? "—";
         TimeValue.Text = progress?.Remaining ?? "—";
         ErrorValue.Foreground = progress?.Errors > 0 ? Brushes.Salmon : Foreground;
-        if (progress?.Errors > 0) observedErrors = true;
+        DrawSequence(progress, sessionComplete);
+        if (progress?.Errors > 0)
+        {
+            observedErrors = true;
+            Notify(Result.Errors);
+        }
+        if (minimizePending && !stopping && progress is { Cycle: > 0, Step: not null, Errors: 0 })
+        {
+            minimizePending = false;
+            windows?.Minimize();
+        }
         if (progress == null) lastUpdate.Reset();
         else lastUpdate.Restart();
     }
@@ -140,6 +152,7 @@ public partial class MainWindow : Window
     void Tick()
     {
         var now = uptime.Elapsed.TotalSeconds;
+        UpdateTemperature();
         var ram = vm.Measure();
         var (cpu, pages) = telemetry?.Sample() ?? (null, null);
         CpuValue.Text = cpu is double load ? $"{load:F0} %" + package : "—" + package;
@@ -173,11 +186,16 @@ public partial class MainWindow : Window
     void Validate()
     {
         vm.Clock.Reset();
+        sessionComplete = false;
+        reportedTotal = null;
+        sequence = [];
+        DrawSequence(null);
         Action.IsEnabled = false;
         try
         {
             if (string.IsNullOrEmpty(vm.Location)) throw new IOException("Выберите папку с TM5.exe.");
             Engine.Check(vm.Location, Profile.SelectedIndex);
+            LoadSequence();
             int count = Engine.Profiles.Count(p => File.Exists(Path.Combine(vm.Location, "bin", p + ".cfg")));
             ConsoleBox.Text = $"TM5.exe и DLL проверены.\nНайдено профилей: {count} из {Engine.Profiles.Length}.\n\n{Profile.SelectedItem}\n\nТест завершится после окончания текущего цикла. Для запуска потребуются права администратора.";
             if (Profile.SelectedItem.ToString()!.StartsWith("Default")) ConsoleBox.Text += "\n\nВ профиле есть ссылки на отсутствующие секции тестов.";
@@ -215,13 +233,21 @@ public partial class MainWindow : Window
         if (observedErrors && result != Result.Fault) result = Result.Errors;
         if (ended && exit != 0)
         {
+            if (exit != 3) Notify(Result.Fault);
             ConsoleBox.AppendText("\n" + (exit == 3 ? "Запуск отменён или TM5 уже работает." : "Проверьте файлы TM5 и права доступа. Код запуска " + exit));
             ShowState("Сбой запуска", true);
             return;
         }
+        Notify(result);
+        if (result is Result.Completed or Result.Passed && !sessionComplete)
+        {
+            sessionComplete = true;
+            DrawSequence(null, true);
+        }
         if (stopping && !ended) { ShowState("Остановка…", true); return; }
         ShowState(result switch
         {
+            Result.Completed => "Завершено",
             Result.Passed => "Пройдено",
             Result.Stopped => "Остановлено",
             Result.Errors => "Ошибки памяти",
@@ -240,10 +266,16 @@ public partial class MainWindow : Window
         {
             Engine.Check(vm.Location, Profile.SelectedIndex);
             Directory.CreateDirectory(Engine.Data);
-            File.WriteAllText(settings + ".tmp", JsonSerializer.Serialize(new Preferences(Engine.SavePath(vm.Location), Profile.SelectedIndex, Duration.SelectedIndex, Mode.SelectedIndex)));
+            File.WriteAllText(settings + ".tmp", JsonSerializer.Serialize(new Preferences(Engine.SavePath(vm.Location), Profile.SelectedIndex, Duration.SelectedIndex, Mode.SelectedIndex,
+                AutoMinimize.IsChecked == true, Sounds.IsChecked == true)));
             File.Move(settings + ".tmp", settings, true);
             id = Guid.NewGuid();
+            reportedTotal = null;
             observedErrors = false;
+            sessionComplete = false;
+            alerts = new();
+            windows = new WindowSignals(id);
+            minimizePending = AutoMinimize.IsChecked == true;
             DisplayProgress(null);
             stop = new EventWaitHandle(false, EventResetMode.ManualReset, Engine.Signal(id));
             vm.Idle = false;
@@ -263,6 +295,7 @@ public partial class MainWindow : Window
             try
             {
                 using var host = Process.Start(info)!;
+                ShowOriginal.IsEnabled = true;
                 vm.Clock.Restart();
                 await host.WaitForExitAsync();
                 Read(true, host.ExitCode);
@@ -282,6 +315,9 @@ public partial class MainWindow : Window
         finally
         {
             vm.Clock.Stop();
+            ShowOriginal.IsEnabled = false;
+            windows?.Dispose();
+            windows = null;
             stop?.Dispose();
             stop = null;
             vm.Idle = true;

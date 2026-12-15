@@ -2,7 +2,7 @@ namespace Studio;
 
 using System.Text.RegularExpressions;
 
-public enum Result { Waiting, Running, Passed, Stopped, Fault, Errors, Unknown }
+public enum Result { Waiting, Running, Passed, Stopped, Fault, Errors, Unknown, Completed }
 
 public static class Journal
 {
@@ -16,6 +16,8 @@ public static class Journal
             return Result.Stopped;
         if (Regex.IsMatch(log, @"(?im)^\d+:\d\d:\d\d\s+Testing completed in [^\r\n]+, no errors\.\s*$"))
             return Result.Passed;
+        if (Regex.IsMatch(log, @"(?im)^\d+:\d\d:\d\d\s+(Testing completed|Тестирование закончено)\.?\s*$"))
+            return Result.Completed;
         if (exited) return Result.Unknown;
         return Regex.IsMatch(log, @"(?i)(testing|тестируется) \d+ MB x \d+") ? Result.Running : Result.Waiting;
     }

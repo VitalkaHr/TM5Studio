@@ -30,16 +30,35 @@ class Tests
             app.Run(new Window { Title = "TM5 Studio test stub", Width = 180, Height = 80, ShowActivated = false });
             return;
         }
+        var defaults = System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!;
+        Check(defaults.AutoMinimize && defaults.Sounds, "old preferences");
+        var alerts = new SessionAlerts();
+        Check(alerts.Observe(Result.Running, false) == Cue.None && alerts.Observe(Result.Errors, false) == Cue.Error &&
+            alerts.Observe(Result.Errors, false) == Cue.None && alerts.Observe(Result.Passed, false) == Cue.None, "single error cue");
+        alerts = new SessionAlerts();
+        Check(alerts.Observe(Result.Stopped, true) == Cue.None && alerts.Observe(Result.Completed, true) == Cue.None, "manual stop is silent");
+        Check(alerts.Observe(Result.Completed, false) == Cue.Finished && alerts.Observe(Result.Passed, false) == Cue.None, "single finish cue");
+        Check(Journal.Read("0:11:23  Testing completed", false) == Result.Completed &&
+            Journal.Read("0:11:23  Тестирование закончено", true) == Result.Completed, "localized completion without assumed success");
+        Check(Cycle.Sequence(["Test Sequence=2, 1,2,0"]).SequenceEqual(new[] { 2, 1, 2, 0 }) &&
+            Cycle.Sequence(["Test Sequence=16"]).Length == 0, "CFG order and range");
+        Check(Cycle.Finished(TestProgress.Parse("1", "0 / 28", "0", "0:00:00")) == 0 &&
+            Cycle.Finished(TestProgress.Parse("1", "28 / 28", "0", "0:00:00")) == 27 && Cycle.Finished(null) == null, "no premature 100%");
+        Check(new SessionAlerts().Observe(Result.Unknown, false) == Cue.None, "unknown exit is silent");
+        var faultAlerts = new SessionAlerts();
+        Check(faultAlerts.Observe(Result.Fault, false) == Cue.Error && faultAlerts.Observe(Result.Fault, false) == Cue.None, "single fault notification");
+        Check(Cycle.Finished(TestProgress.Parse("2", "1 / 28", "0", "0:00:00")) == 0 &&
+            Cycle.Finished(TestProgress.Parse("2", "15 / 28", "0", "0:00:00")) == 14, "cycle reset and midpoint");
         var initial = TestProgress.Parse("1", "0 / 28", "0", "0:01:00");
-        Check(initial == new TestProgress(1,0,28,0,60), "TM5 initialization");
+        Check(initial == new TestProgress(1, 0, 28, 0, 60), "TM5 initialization");
         var sampleProgress = TestProgress.Parse("2", " 12 / 32 ", "3", "12:00:01");
-        Check(sampleProgress.Position=="12 / 32" && sampleProgress.Remaining=="12:00:01" &&
-            sampleProgress.Errors==3 && sampleProgress.Cycle==2, "step, cycle, errors and remaining");
+        Check(sampleProgress.Position == "12 / 32" && sampleProgress.Remaining == "12:00:01" &&
+            sampleProgress.Errors == 3 && sampleProgress.Cycle == 2, "step, cycle, errors and remaining");
         Check(TestProgress.Parse("", "29/28", "unknown", "0:60:00") ==
-            new TestProgress(null,null,null,null,null), "invalid fields");
-        Check(TestProgress.Parse("1","1/28","","0:00:00").Remaining=="0:00:00","minimum reached");
-        Check(TestProgress.Parse("1", "2 / 28", "", "wrong") == new TestProgress(1,2,28,null,null), "partial snapshot");
-        Check(TestProgress.Parse("-1", "3 / 0", "-1", "0:00:60") == new TestProgress(null,null,null,null,null), "negative and invalid values");
+            new TestProgress(null, null, null, null, null), "invalid fields");
+        Check(TestProgress.Parse("1", "1/28", "", "0:00:00").Remaining == "0:00:00", "minimum reached");
+        Check(TestProgress.Parse("1", "2 / 28", "", "wrong") == new TestProgress(1, 2, 28, null, null), "partial snapshot");
+        Check(TestProgress.Parse("-1", "3 / 0", "-1", "0:00:60") == new TestProgress(null, null, null, null, null), "negative and invalid values");
         Check(Task.Run(async () =>
         {
             using var timeout = new CancellationTokenSource(5000);
@@ -67,6 +86,7 @@ class Tests
         {
             for (int i = 0; i < Engine.Profiles.Length; i++) Engine.Check(source, i);
             Check(Engine.Profiles.Length == 9, "profiles");
+            Check(Engine.Profiles.All(name => Cycle.Sequence(File.ReadLines(Path.Combine(source, "bin", name + ".cfg"))).Length is >= 1 and <= 32), "read all CFG sequences");
             foreach (var sample in new[] { ("1797256193756359300", Result.Stopped), ("1797256144271443800", Result.Fault) })
             {
                 var path = Path.Combine(source, "../runtime", sample.Item1, "Log.txt");

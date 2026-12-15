@@ -21,6 +21,11 @@ public partial class SensorWindow : Window
             "Для опроса нужны права администратора. Драйверы не устанавливаются.";
         Closed += (_, _) => active?.Cancel();
     }
+    public bool Polling => active != null;
+    public void StartPolling()
+    {
+        if (!Polling) Toggle(this, new RoutedEventArgs());
+    }
     async void Toggle(object sender, RoutedEventArgs e)
     {
         if (active != null) { active.Cancel(); return; }

@@ -94,25 +94,32 @@ public static class Engine
             var info = new ProcessStartInfo(Path.Combine(run, "TM5.exe"),
                 $"Config File=\"{Profiles[profile]}.cfg\" Minutes={minutes} Cores=0")
             { WorkingDirectory = run, UseShellExecute = false };
+            using var windows = new WindowSignals(id);
             using var process = Process.Start(info)!;
             using var cancel = new CancellationTokenSource();
             var token = cancel.Token;
             var pid = process.Id;
             _ = Task.Run(() => ProgressFeed.Publish(id, pid, token));
-            try { Watch(process, stop); }
+            try { Watch(process, stop, windows); }
             finally { cancel.Cancel(); }
             return process.ExitCode == 0 ? 0 : 4;
         }
         catch (Exception) { return 2; }
     }
 
-    public static void Watch(Process process, WaitHandle stop)
+    public static void Watch(Process process, WaitHandle stop) => Watch(process, stop, null);
+
+    static void Watch(Process process, WaitHandle stop, WindowSignals? windows)
     {
+        bool closeSent = false;
         while (!process.WaitForExit(350))
         {
-            if (!stop.WaitOne(0)) continue;
+            try { windows?.Apply(process); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            { /* Window may have disappeared while the process was exiting. */ }
+            if (closeSent || !stop.WaitOne(0)) continue;
             process.Refresh();
-            if (process.CloseMainWindow()) { process.WaitForExit(); break; }
+            closeSent = process.CloseMainWindow();
         }
     }
 }

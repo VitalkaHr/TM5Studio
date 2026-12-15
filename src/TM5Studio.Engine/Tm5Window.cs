@@ -18,6 +18,29 @@ internal static class Tm5Window
     static extern nint SendMessageTimeout(nint control, uint message, nuint size,
         [Out] StringBuilder text, uint flags, uint milliseconds, out nuint result);
 
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint window, int command);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll")] static extern nint GetLastActivePopup(nint window);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
+
+    internal static void SetMinimized(Process process, bool minimize)
+    {
+        const int swMinimize = 6, swRestore = 9;
+        process.Refresh();
+        var window = process.MainWindowHandle;
+        if (window == 0 || GetWindowThreadProcessId(window, out uint pid) == 0 ||
+            pid != process.Id || GetDlgItem(window, Configuration) == 0) return;
+        if (minimize)
+        {
+            if (IsWindowEnabled(window)) ShowWindowAsync(window, swMinimize);
+            return;
+        }
+        ShowWindowAsync(window, swRestore);
+        var popup = GetLastActivePopup(window);
+        if (popup != 0 && GetWindowThreadProcessId(popup, out uint owner) != 0 && owner == pid)
+            SetForegroundWindow(popup);
+    }
+
     public static TestProgress? Read(Process process)
     {
         process.Refresh();
