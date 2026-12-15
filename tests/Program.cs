@@ -50,17 +50,55 @@ class Tests
             Check(watch.Wait(8000) && stub.ExitCode == 0, "graceful exit");
         }
         finally { if (!stub.HasExited) stub.Kill(); }
+        var history = new History();
+        history.Add(0, 95);
+        history.Add(5, 55);
+        history.Add(60, null);
+        Check(history.Peak == 95, "60 second boundary");
+        history.Add(61, 0);
+        Check(history.Peak == 55 && history.Points.Count() == 2, "expired peak and zero");
+        history.Add(122, null);
+        Check(history.Peak == null, "missing data is not zero");
+        Check(Hardware.Kind(24) == "DDR3" && Hardware.Kind(26) == "DDR4" && Hardware.Kind(34) == "DDR5" && Hardware.Kind(0) == "—", "memory types");
         var window = new MainWindow();
         window.Show();
         window.UpdateLayout();
-        var panel = (FrameworkElement)window.Content;
+        if (args.Contains("--live"))
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            int seconds = 0;
+            timer.Tick += (_, _) =>
+            {
+                seconds++;
+                if (seconds % 10 == 0 || seconds == 4)
+                    Console.WriteLine($"{seconds} s: CPU {((TextBlock)window.FindName("CpuValue")).Text}, Pages {((TextBlock)window.FindName("PagesValue")).Text}, {((TextBlock)window.FindName("CpuDetail")).Text}");
+                if (seconds >= 63) { timer.Stop(); frame.Continue = false; }
+            };
+            timer.Start();
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            foreach (var name in new[] { "CpuGraph", "PagesGraph", "RamGraph" }) Check(((Trend)window.FindName(name)).HasData, name);
+            var info = Hardware.Load();
+            Console.WriteLine(info);
+            foreach (var module in info.Modules) Console.WriteLine(module);
+            var details = new HardwareWindow(info);
+            details.Show();
+            details.UpdateLayout();
+            Save(details, "hardware.png");
+            details.Close();
+        }
+        Save(window, "preview.png");
         Check(((Button)window.FindName("Action")).IsEnabled == (source != null) && ((Dashboard)window.DataContext).Free != "—", "dashboard ready");
+        window.Close();
+    }
+    static void Save(Window window, string filename)
+    {
+        var panel = (FrameworkElement)window.Content;
         var bmp = new RenderTargetBitmap((int)panel.ActualWidth, (int)panel.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         bmp.Render(panel);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bmp));
-        using var file = File.Create("preview.png");
+        using var file = File.Create(filename);
         encoder.Save(file);
-        window.Close();
     }
 }

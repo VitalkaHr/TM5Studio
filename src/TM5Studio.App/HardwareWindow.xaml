@@ -1,0 +1,34 @@
+<Window x:Class="Studio.HardwareWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Система · TM5 Studio" Width="810" Height="500" MinWidth="700" MinHeight="410" Background="#0C1119" Foreground="#F2F6FB" FontFamily="Segoe UI" FontSize="15" WindowStartupLocation="CenterOwner">
+ <Border Background="#0C1119" Padding="26"><DockPanel>
+  <TextBlock DockPanel.Dock="Top" Text="Сведения о системе" FontWeight="SemiBold" FontSize="23" Margin="0,0,0,16"/>
+  <TextBlock DockPanel.Dock="Bottom" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="#A0B0C4" FontSize="13" Text="Данные Windows и SMBIOS. Скорость указана по настройкам прошивки. Прочерк означает, что значение недоступно."/>
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+   <StackPanel>
+    <Border Padding="18" Background="#151D29" CornerRadius="12">
+     <StackPanel>
+      <TextBlock Foreground="#53E4BA" Text="{Binding Processor}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock Text="{Binding Cores}" Margin="0,5,0,14"/>
+      <TextBlock Text="{Binding Board,StringFormat='Плата     {0}'}" TextWrapping="Wrap"/>
+      <TextBlock Text="{Binding Bios,StringFormat='BIOS       {0}'}" TextWrapping="Wrap"/>
+     </StackPanel>
+    </Border>
+    <DockPanel Margin="0,20,0,10">
+     <TextBlock Text="Оперативная память" FontWeight="SemiBold" FontSize="17"/>
+     <TextBlock HorizontalAlignment="Right" Text="{Binding Slots,StringFormat='Занято слотов   {0}'}" Foreground="#A0B0C4"/>
+    </DockPanel>
+    <ItemsControl ItemsSource="{Binding Modules}"><ItemsControl.ItemTemplate><DataTemplate>
+     <Border Margin="0,0,0,6" Background="#151D29" CornerRadius="9" Padding="16,11">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="1.5*"/><ColumnDefinition Width="2.5*"/></Grid.ColumnDefinitions>
+       <TextBlock Text="{Binding Slot}" Foreground="#53E4BA" TextWrapping="Wrap"/>
+       <TextBlock Grid.Column="1" Text="{Binding Capacity}"/>
+       <TextBlock Grid.Column="2" Text="{Binding Type}"/>
+       <TextBlock Grid.Column="3" Text="{Binding Speed}"/>
+       <StackPanel Grid.Column="4"><TextBlock Text="{Binding Maker}" TextWrapping="Wrap"/><TextBlock Text="{Binding Part}" FontFamily="Consolas" Foreground="#A0B0C4" FontSize="13" TextWrapping="Wrap"/></StackPanel>
+      </Grid>
+     </Border>
+    </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+   </StackPanel>
+  </ScrollViewer>
+ </DockPanel></Border>
+</Window>

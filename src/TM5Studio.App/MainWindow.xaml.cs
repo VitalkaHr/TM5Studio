@@ -26,10 +26,10 @@ public class Dashboard : INotifyPropertyChanged
     public Stopwatch Clock { get; } = new();
     [DllImport("kernel32.dll")]
     static extern bool GlobalMemoryStatusEx([In, Out] ulong[] data);
-    public double Measure()
+    public double? Measure()
     {
         ulong[] data = [64, 0, 0, 0, 0, 0, 0, 0];
-        if (!GlobalMemoryStatusEx(data) || data[1] == 0) return 0;
+        if (!GlobalMemoryStatusEx(data) || data[1] == 0) { Used = Free = Percent = "—"; return null; }
         var total = data[1] / 1073741824d;
         var free = data[2] / 1073741824d;
         var ratio = 1 - free / total;
@@ -51,7 +51,31 @@ public partial class MainWindow : Window
     readonly Dashboard vm = new();
     readonly string settings = Path.Combine(Engine.Data, "settings.json");
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly Brush off = new SolidColorBrush(Color.FromRgb(43, 58, 77));
+    readonly Stopwatch uptime = Stopwatch.StartNew();
+    Hardware info = Hardware.Empty("Чтение оборудования…");
+    HardwareWindow? details;
+    Telemetry? telemetry;
+    bool closed;
+    async void StartMonitoring(object sender, RoutedEventArgs e)
+    {
+        Loaded -= StartMonitoring;
+        var hardware = Task.Run(Hardware.Load);
+        var counters = await Task.Run(() => new Telemetry());
+        if (closed) { counters.Dispose(); return; }
+        telemetry = counters;
+        info = await hardware;
+        if (details != null) details.DataContext = info;
+    }
+    void ShowHardware(object sender, RoutedEventArgs e)
+    {
+        if (details == null)
+        {
+            details = new HardwareWindow(info) { Owner = this };
+            details.Closed += (_, _) => details = null;
+            details.Show();
+        }
+        else { details.WindowState = WindowState.Normal; details.Activate(); }
+    }
     EventWaitHandle? stop;
     Guid id;
     bool ready, stopping;
@@ -70,7 +94,8 @@ public partial class MainWindow : Window
         Duration.SelectedIndex = pref != null && (uint)pref.Time < Engine.Minutes.Length ? pref.Time : 1;
         Mode.ItemsSource = new[] { "VirtualAlloc  ·  без AWE", "Авто  ·  настройки TM5" };
         Mode.SelectedIndex = pref?.Mode == 1 ? 1 : 0;
-        for (int i = 0; i < 42; i++) Meter.Children.Add(new System.Windows.Controls.Border { CornerRadius = new(2), Margin = new(0, 0, 3, 0) });
+        Loaded += StartMonitoring;
+        Closed += (_, _) => { closed = true; timer.Stop(); telemetry?.Dispose(); };
         Logs.IsEnabled = false;
         ready = true;
         Validate();
@@ -87,9 +112,19 @@ public partial class MainWindow : Window
 
     void Tick()
     {
-        var ratio = vm.Measure();
-        for (int i = 0; i < Meter.Children.Count; i++)
-            ((System.Windows.Controls.Border)Meter.Children[i]).Background = i < Math.Round(ratio * Meter.Children.Count) ? (Brush)Resources["mint"] : off;
+        var now = uptime.Elapsed.TotalSeconds;
+        var ram = vm.Measure();
+        var (cpu, pages) = telemetry?.Sample() ?? (null, null);
+        CpuValue.Text = cpu is double load ? $"{load:F0} %" : "—";
+        CpuDetail.Text = info.Processor.Replace("(R)", "").Replace("(TM)", "");
+        CpuDetail.ToolTip = info.Processor + " · " + info.Cores;
+        CpuPeak.Text = "Пик  " + CpuGraph.Update(now, cpu) + (CpuGraph.HasData ? " %" : "");
+        RamValue.Text = vm.Used;
+        RamDetail.Text = $"{vm.Percent}   ·   Свободно {vm.Free}";
+        RamPeak.Text = "Пик  " + RamGraph.Update(now, ram * 100) + (RamGraph.HasData ? " %" : "");
+        PagesValue.Text = pages?.ToString("N0") ?? "—";
+        PagesDetail.Text = "Графики и пики за 60 с";
+        PagesPeak.Text = "Пик  " + PagesGraph.Update(now, pages);
         if (!vm.Idle) Read(false);
         vm.Refresh();
     }
