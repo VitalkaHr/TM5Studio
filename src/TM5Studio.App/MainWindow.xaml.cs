@@ -113,6 +113,8 @@ public partial class MainWindow : Window
         if (closed) { counters.Dispose(); return; }
         telemetry = counters;
         info = await hardware;
+        if (closed) return;
+        Passport.DataContext = info;
         if (details != null) details.DataContext = info;
     }
     void ShowHardware(object sender, RoutedEventArgs e)
@@ -129,11 +131,16 @@ public partial class MainWindow : Window
     Guid id;
     bool ready, stopping;
     JournalTail journal = new();
-    public MainWindow()
+    readonly Action refreshLayout;
+    public MainWindow() : this(ComputerProfile.Local(Engine.Data)) { }
+    internal MainWindow(ComputerProfile profile)
     {
+        computer = profile;
         InitializeComponent();
-        WindowFit.Attach(this, 0, 0, Adapt);
+        refreshLayout = WindowFit.Attach(this, 0, 0, Adapt);
         DataContext = vm;
+        Passport.DataContext = info;
+        ComputerTitle.Text = computer.Read();
         Preferences? pref = null;
         try { pref = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(settings)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
@@ -154,6 +161,7 @@ public partial class MainWindow : Window
         Logs.IsEnabled = false;
         ready = true;
         Validate();
+        Navigate(true);
         Tick();
         timer.Tick += (_, _) => Tick();
         timer.Start();
@@ -227,6 +235,7 @@ public partial class MainWindow : Window
         if (lastUpdate.IsRunning && lastUpdate.Elapsed.TotalSeconds > 3) DisplayProgress(null);
         if (!vm.Idle && vm.Clock.IsRunning) Read(false);
         vm.RefreshElapsed();
+        if (!vm.Idle) UpdateNavigation();
     }
     void ShowTemperaturePeak()
     {
@@ -235,7 +244,7 @@ public partial class MainWindow : Window
         TempDetail.Text = capture != null ? "За текущий тест" :
             lastPeak.HasValue ? "За последний тест" :
             monitor.Polling ? Sensors.CpuTemperature(monitor.Latest)?.Name ?? "Опрос включён" :
-            monitor.Status.Length > 0 ? monitor.Status : "Опрос включается вручную";
+            monitor.Status.Length > 0 ? monitor.Status : "Опрос выключен";
     }
 
     void ShowState(string text, bool warning = false)
@@ -255,6 +264,7 @@ public partial class MainWindow : Window
     void Validate()
     {
         vm.Clock.Reset();
+        UpdateNavigation();
         RefreshPlan();
         sessionComplete = false;
         reportedTotal = null;
@@ -379,6 +389,7 @@ public partial class MainWindow : Window
             stop = new EventWaitHandle(false, EventResetMode.ManualReset, Engine.Signal(id));
             vm.Idle = false;
             stopping = false;
+            UpdateNavigation();
             journal = new();
             TempGraph.ClearErrors();
             journal.Reset += () => capture?.Errors.ResetJournal();
@@ -412,7 +423,7 @@ public partial class MainWindow : Window
                 ShowOriginal.IsEnabled = true;
                 vm.Clock.Restart();
                 sessionTemperatureObserved = false;
-                capture = new RunCapture(id, DateTimeOffset.UtcNow, Profile.SelectedItem!.ToString()!);
+                capture = new RunCapture(id, DateTimeOffset.UtcNow, Profile.SelectedItem!.ToString()!) { ComputerName = ComputerTitle.Text };
                 capture.Setup = new RunSetup(plan.Target, plan.Threads, options.Limit);
                 capture.Observe(0, null, vm.Measure() * 100);
                 CheckGuard();
@@ -463,6 +474,7 @@ public partial class MainWindow : Window
             stop?.Dispose();
             stop = null;
             vm.Idle = true;
+            UpdateNavigation();
             Action.IsEnabled = true;
             Action.Content = "▶    Начать тест";
             Action.Background = (Brush)Resources["mint"];

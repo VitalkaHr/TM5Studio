@@ -45,7 +45,7 @@
     ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Сохранённые сеансы">
     <ListBox.ItemTemplate><DataTemplate>
      <StackPanel>
-      <TextBlock Text="{Binding Heading}" FontWeight="SemiBold"/>
+      <TextBlock Text="{Binding Heading}" ToolTip="{Binding Heading}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
       <TextBlock Text="{Binding Detail}" Foreground="#B6C7DB" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
      </StackPanel>
     </DataTemplate></ListBox.ItemTemplate>

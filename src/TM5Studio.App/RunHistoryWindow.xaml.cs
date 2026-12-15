@@ -29,7 +29,7 @@ public partial class RunHistoryWindow : Window
 
     sealed record Row(RunRecord Run)
     {
-        public string Heading => Run.Started.LocalDateTime.ToString("g");
+        public string Heading => Run.Started.LocalDateTime.ToString("g") + (Run.ComputerName is string name ? " · " + name : "");
         public string Detail => $"{ResultLabel(Run.Result)} · {Run.Profile}";
     }
 
@@ -79,6 +79,7 @@ public partial class RunHistoryWindow : Window
         Export.IsEnabled = run != null;
         if (run == null) return;
         Summary.Text = $"{ResultLabel(run.Result)} · {run.Profile}";
+        if (run.ComputerName != null) Summary.Text += " · " + run.ComputerName;
         if (run.Setup is { Reason: not GuardStop.None } setup) Summary.Text += " · " + setup.ReasonText;
         if (run.Result == Result.Interrupted) Summary.Text += " · данные до последнего автосохранения";
         CpuTitle.Text = run.MaxCpuCelsius is double cpu ? $"CPU · 0–150 °C · максимум {cpu:F1} °C" : "CPU · нет данных датчика";

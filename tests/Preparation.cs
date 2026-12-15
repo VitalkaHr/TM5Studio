@@ -92,23 +92,37 @@ partial class Tests
     static void CheckLayout(MainWindow window, bool preview)
     {
         var original = new Size(window.Width, window.Height);
+        Button Nav(string name) => (Button)window.FindName(name);
+        void Click(string name) => Nav(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var home = (ScrollViewer)window.FindName("Overview");
+        var profile = (ComboBox)window.FindName("Profile");
+        var selection = profile.SelectedIndex;
+        Check(home.IsVisible, "overview opens first");
         if (preview) CheckMonitors(window);
-        if (preview) Directory.CreateDirectory("research/v0.2.9");
+        if (preview) Directory.CreateDirectory("research/v0.3.0");
         foreach (var (w,h,dpi) in new[] { (1920,1080,100), (1366,768,100), (1280,720,100), (1366,768,125),
             (1280,720,150), (3840,2160,200), (800,600,100), (600,900,100) })
         {
             var work = new Size(w * 100d / dpi, h * 100d / dpi - 48);
             var fit = WindowFit.Initial(new Size(1020,780), work);
+            Click("HomeNav");
             window.Width = fit.Width;
             window.Height = fit.Height;
             window.UpdateLayout();
             var scroll = (ScrollViewer)window.Content;
+            if (preview) Save(window, $"research/v0.3.0/home-{w}x{h}-{dpi}.png");
+            Check(home.IsVisible && Nav("GoTest").ActualWidth > 65 && Nav("TestNav").ActualHeight > 30 &&
+                ((FrameworkElement)window.FindName("MemoryPanel")).ActualWidth > 205 &&
+                scroll.ScrollableWidth <= 1, $"overview layout {w} {dpi}");
+            Click("GoTest");
+            window.UpdateLayout();
+            Check(!home.IsVisible && profile.IsVisible && selection == profile.SelectedIndex, "navigation keeps selection");
             var button = (Button)window.FindName("Action");
             var plan = (Button)window.FindName("PlanButton");
             double bottom = plan.TranslatePoint(new Point(0, plan.ActualHeight), scroll).Y;
             double top = button.TranslatePoint(new Point(), scroll).Y;
             var name = $"{w}x{h}-{dpi}";
-            if (preview) Save(window, $"research/v0.2.9/{name}.png");
+            if (preview) Save(window, $"research/v0.3.0/{name}.png");
             Console.WriteLine($"{name} client {scroll.ActualWidth}x{scroll.ActualHeight} scroll {scroll.ScrollableWidth}x{scroll.ScrollableHeight} gap {top-bottom}");
             Check(fit.Width < work.Width && fit.Height < work.Height && bottom <= top + 1 &&
                 button.ActualHeight >= 30 && scroll.ScrollableWidth <= 1 && (w < 700 || scroll.ScrollableHeight <= 1), "adaptive layout " + name);
@@ -119,7 +133,7 @@ partial class Tests
         var dialog = new PreparationWindow(new(), true);
         dialog.Show();
         dialog.UpdateLayout();
-        if (preview) Save(dialog, "research/v0.2.9/plan.png");
+        if (preview) Save(dialog, "research/v0.3.0/plan.png");
         ((TextBox)dialog.FindName("Threads")).Text = "9999";
         Check(!((Button)dialog.FindName("ApplyButton")).IsEnabled, "reject oversized thread count in UI");
         dialog.Close();

@@ -40,19 +40,67 @@
    <Style.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter Property="Foreground" Value="Black"/></Trigger>
     <Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="Black"/></Trigger></Style.Triggers>
   </Style>
+  <Style TargetType="Button" x:Key="nav">
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="#B8C6D9"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Height" Value="40"/>
+   <Setter Property="Margin" Value="0,1"/>
+   <Setter Property="ToolTip" Value="{Binding Content,RelativeSource={RelativeSource Self}}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border CornerRadius="8" Background="{TemplateBinding Background}">
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <TextBlock Text="{TemplateBinding Tag}" FontFamily="Segoe MDL2 Assets" FontSize="17" Width="38" TextAlignment="Center" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Caption" Text="{TemplateBinding Content}" VerticalAlignment="Center"/>
+     </StackPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=StackPanel, AncestorLevel=2}}" Value="icons">
+      <Setter TargetName="Caption" Property="Visibility" Value="Collapsed"/>
+     </DataTrigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#253349"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Foreground" Value="White"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="field" TargetType="TextBlock" BasedOn="{StaticResource label}">
+   <Setter Property="Margin" Value="0,12,0,2"/>
+  </Style>
+  <Style x:Key="value" TargetType="TextBlock">
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
  </Window.Resources>
- <Border x:Name="Page" Background="#0C1119" Padding="28,20"><Grid>
+ <Grid Background="#0C1119">
+  <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavigationWidth" Width="170"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="#101824" BorderBrush="#233044" BorderThickness="0,0,1,0">
+   <DockPanel x:Name="Rail" Margin="9,14">
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
+     <Border x:Name="Logo" Background="#163B38" CornerRadius="10" Width="37" Height="37">
+      <Path Stroke="{StaticResource mint}" StrokeThickness="2.4" Data="M0 12 H5 L9 2 L14 20 L18 9 L21 12 H26" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <TextBlock x:Name="Product" Text="TM5 Studio" FontSize="18" FontWeight="SemiBold" Margin="7,0,0,0" VerticalAlignment="Center"/>
+    </StackPanel>
+    <TextBlock DockPanel.Dock="Bottom" Margin="7,0,0,0" x:Name="VersionTag" Text="v0.3.0" Style="{StaticResource label}"/>
+    <StackPanel x:Name="Navigation">
+     <Button x:Name="HomeNav" Style="{StaticResource nav}" Content="Обзор" Tag="&#xE80F;" Click="OpenOverview"/>
+     <Button x:Name="TestNav" Style="{StaticResource nav}" Content="Тестирование" Tag="&#xE768;" Click="OpenTesting"/>
+     <Button Style="{StaticResource nav}" Content="Датчики" Tag="&#xE9D9;" Click="ShowSensors"/>
+     <Button Style="{StaticResource nav}" Content="Система" Tag="&#xE7F8;" Click="ShowHardware"/>
+     <Button Style="{StaticResource nav}" Content="История" Tag="&#xE81C;" Click="ShowHistory"/>
+     <Button Style="{StaticResource nav}" Content="Подготовка" Tag="&#xE713;" Click="Configure" IsEnabled="{Binding Idle}"/>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+ <Border Grid.Column="1" x:Name="Page" Background="#0C1119" Padding="28,20"><Grid>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <DockPanel x:Name="Header" Margin="0,0,0,18">
-   <Border x:Name="Logo" Background="#163B38" CornerRadius="10" Width="42" Height="42">
-    <Path Stroke="{StaticResource mint}" StrokeThickness="2.4" Data="M0 12 H5 L9 2 L14 20 L18 9 L21 12 H26" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-   </Border>
-   <TextBlock x:Name="Brand" Text="TM5 Studio" FontSize="23" FontWeight="SemiBold" Margin="12,0" VerticalAlignment="Center"/>
-   <TextBlock x:Name="VersionTag" Text="v0.2.9" Style="{StaticResource label}" VerticalAlignment="Center"/>
-   <Button Content="Система" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowHardware"/>
-   <Button Content="Датчики" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowSensors"/>
-   <Button Content="История" Margin="10,0,0,0" DockPanel.Dock="Right" Click="ShowHistory"/>
-   <Button x:Name="FolderButton" Content="Выбрать папку TM5" HorizontalAlignment="Right" Click="Choose" IsEnabled="{Binding Idle}"/>
+   <Button x:Name="GoTest" DockPanel.Dock="Right" Content="К тестированию  →" Background="{StaticResource mint}" Foreground="#092921" FontWeight="SemiBold" Click="OpenTesting"/>
+   <Button x:Name="HomeStop" DockPanel.Dock="Right" Content="Остановить" Background="#FFA07A" Foreground="#25120D" Visibility="Collapsed" Click="StopFromOverview"/>
+   <Button x:Name="FolderButton" DockPanel.Dock="Right" Content="Выбрать папку TM5" Click="Choose" IsEnabled="{Binding Idle}"/>
+   <TextBlock x:Name="Brand" Text="Обзор" FontWeight="SemiBold" VerticalAlignment="Center"/>
+   <TextBlock x:Name="TopState" ToolTip="{Binding Text,ElementName=Status}" Text="{Binding Text,ElementName=Status}" Foreground="{Binding Foreground,ElementName=Status}" TextTrimming="CharacterEllipsis" Margin="14,0,0,0" VerticalAlignment="Center"/>
   </DockPanel>
   <Grid x:Name="Metrics" Grid.Row="1" Margin="0,0,0,16">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -90,6 +138,65 @@
      </StackPanel>
     </Border>
   </Grid>
+  <ScrollViewer Grid.Row="2" x:Name="Overview" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+   <Grid x:Name="Passport" Margin="3,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="1.36*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border x:Name="ComputerCard" Style="{StaticResource card}" Margin="0,0,12,0" Padding="18,16">
+     <StackPanel>
+      <TextBlock Text="Паспорт компьютера" FontSize="18" FontWeight="SemiBold"/>
+      <DockPanel Margin="0,11,0,0">
+       <Button DockPanel.Dock="Right" x:Name="Rename" Content="Изменить" Padding="9,4" FontSize="12" Click="EditName"/>
+       <TextBlock x:Name="ComputerTitle" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="17" Foreground="{StaticResource mint}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+       <TextBox x:Name="NameEditor" Visibility="Collapsed" MaxLength="48" Padding="5,2" Margin="0,0,6,0" Background="#0D1520" Foreground="White" CaretBrush="White" AutomationProperties.Name="Имя компьютера" KeyDown="NameKey"/>
+      </DockPanel>
+      <TextBlock Text="Производитель и модель" Style="{StaticResource field}"/>
+      <TextBlock Text="{Binding Model}" Style="{StaticResource value}"/>
+      <TextBlock Text="Процессор" Style="{StaticResource field}"/>
+      <TextBlock Text="{Binding Processor}" Style="{StaticResource value}"/>
+      <TextBlock Text="{Binding Cores}" Margin="0,3,0,0" Foreground="#B6C7DB" TextWrapping="Wrap"/>
+      <TextBlock Text="Материнская плата" Style="{StaticResource field}"/>
+      <TextBlock Text="{Binding Board}" Style="{StaticResource value}"/>
+      <TextBlock Text="BIOS" Style="{StaticResource field}"/>
+      <TextBlock Style="{StaticResource value}"><Run Text="{Binding Bios, Mode=OneWay}"/>  ·  <Run Text="{Binding BiosDate, Mode=OneWay}"/></TextBlock>
+      <TextBlock Text="Операционная система" Style="{StaticResource field}"/>
+      <TextBlock Text="{Binding Windows}" Style="{StaticResource value}"/>
+     </StackPanel>
+    </Border>
+    <Grid Grid.Column="1" x:Name="MemoryPanel">
+     <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Border Style="{StaticResource card}" Padding="18,16">
+      <StackPanel>
+       <TextBlock Text="Оперативная память" FontSize="18" FontWeight="SemiBold"/>
+       <TextBlock Text="{Binding Installed}" Foreground="{StaticResource mint}" FontSize="27" FontWeight="SemiBold" Margin="0,8,0,0"/>
+       <TextBlock Text="{Binding MemoryType}" Style="{StaticResource value}"/>
+       <TextBlock Text="Настроенная скорость" Style="{StaticResource field}"/>
+       <TextBlock Text="{Binding MemorySpeed}" Style="{StaticResource value}"/>
+       <TextBlock Text="Слоты по данным SMBIOS" Style="{StaticResource field}"/>
+       <TextBlock Text="{Binding SlotSummary}" Style="{StaticResource value}"/>
+       <ItemsControl x:Name="ModuleSummary" ToolTip="Первые три модуля. Полный список доступен в разделе «Система»." Margin="0,6,0,0" ItemsSource="{Binding FirstModules}">
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Border Background="#0F1621" CornerRadius="5" Margin="0,2" Padding="9,5">
+          <DockPanel>
+           <TextBlock DockPanel.Dock="Right" Text="{Binding Capacity}" Foreground="#53E4BA" FontWeight="SemiBold"/>
+           <TextBlock Text="{Binding Slot}" Foreground="#B6C7DB" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+          </DockPanel>
+         </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
+       <Button Content="Подробнее о модулях  ↗" Click="ShowHardware" Margin="0,9,0,0"/>
+      </StackPanel>
+     </Border>
+     <Border Grid.Row="1" Style="{StaticResource card}" Padding="18,14" Margin="0,12,0,0">
+      <StackPanel>
+       <TextBlock Text="Профиль тестирования" Style="{StaticResource label}"/>
+       <TextBlock Text="{Binding SelectedItem, ElementName=Profile}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,5,0,3"/>
+       <TextBlock x:Name="OverviewPlan" Foreground="#B6C7DB" TextWrapping="Wrap" FontSize="13"/>
+      </StackPanel>
+     </Border>
+    </Grid>
+   </Grid>
+  </ScrollViewer>
   <Grid x:Name="Body" Grid.Row="2"><Grid.RowDefinitions><RowDefinition/><RowDefinition Height="0"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="350"/><ColumnDefinition/></Grid.ColumnDefinitions>
    <Border x:Name="OptionsCard" Style="{StaticResource card}" Margin="0,0,16,0">
     <DockPanel>
@@ -143,4 +250,4 @@
   </Grid>
   <DockPanel x:Name="Footer" Grid.Row="3" Margin="1,14,1,0"><TextBlock Text="TM5  0.13.1" Foreground="{StaticResource mint}" DockPanel.Dock="Right" Margin="16,0,0,0"/><TextBlock Text="{Binding Location}" ToolTip="{Binding Location}" TextTrimming="CharacterEllipsis" Style="{StaticResource label}"/></DockPanel>
  </Grid>
-</Border></Window>
+</Border></Grid></Window>

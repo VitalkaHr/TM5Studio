@@ -7,12 +7,14 @@ public sealed record RunPoint(double Second, double? CpuCelsius, double? RamPerc
 public sealed record RunRecord(Guid Id, DateTimeOffset Started, string Profile, double DurationSeconds, Result Result,
     double? MaxCpuCelsius, double? MaxRamPercent, double SampleIntervalSeconds, RunPoint[] Samples)
 {
+    public string? ComputerName { get; init; }
     public RunSetup? Setup { get; init; }
     public ErrorTrace? Diagnostics { get; init; }
 }
 
 public sealed class RunCapture(Guid id, DateTimeOffset started, string profile)
 {
+    public string? ComputerName { get; init; }
     public RunSetup? Setup { get; set; }
     public ErrorTracker Errors { get; } = new();
     public const int SampleLimit = 3600;
@@ -62,7 +64,7 @@ public sealed class RunCapture(Guid id, DateTimeOffset started, string profile)
     }
 
     public RunRecord Finish(double duration, Result result) =>
-        new(id, started, profile, duration, result, MaxCpuCelsius, MaxRamPercent, interval, samples.ToArray()) { Diagnostics = Errors.Snapshot(), Setup = this.Setup };
+        new(id, started, profile, duration, result, MaxCpuCelsius, MaxRamPercent, interval, samples.ToArray()) { Diagnostics = Errors.Snapshot(), Setup = this.Setup, ComputerName = this.ComputerName };
 }
 
 public static class RunHistory
@@ -104,6 +106,7 @@ public static class RunHistory
                 point.RamPercent is double ram && !(ram >= 0 && ram <= run.MaxRamPercent)) return false;
             previous = point.Second;
         }
+        if (run.ComputerName != null && !ComputerProfile.Valid(run.ComputerName)) return false;
         if (run.Setup is { } setup && (setup.Target < 0 || setup.Threads is < 0 or > 64 ||
             setup.Limit is < 0 or >= 150 || setup.Actual <= 0 || !Enum.IsDefined(setup.Reason))) return false;
         return run.Diagnostics?.Valid(run.DurationSeconds) ?? true;

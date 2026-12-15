@@ -23,7 +23,7 @@ internal static class WindowFit
             Math.Min(desired.Height, Math.Floor(work.Height * .90)));
 
     // WPF sizes are DIPs. Monitor rectangles and SetWindowPos use screen coordinates.
-    public static void Attach(Window window, double minContentWidth, double minContentHeight,
+    public static Action Attach(Window window, double minContentWidth, double minContentHeight,
         Func<double, double, Size>? adapt = null)
     {
         var desired = new Size(window.Width, window.Height);
@@ -102,6 +102,10 @@ internal static class WindowFit
         window.LocationChanged += (_, _) =>
         {
             if (last != 0 && MonitorFromWindow(handle.Handle, 2) != last) Schedule();
+        };
+        return () =>
+        {
+            if (scroll.ActualWidth > 0) Layout(scroll.ActualWidth, scroll.ActualHeight);
         };
     }
 }

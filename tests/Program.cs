@@ -41,6 +41,15 @@ partial class Tests
             Check(Engine.SavePath(path) == "TM5" && Engine.RestorePath("TM5") == path, "relative TM5 folder");
             Engine.Check(path, 0);
             Check(Engine.RestorePath("missing") == path, "moved fallback");
+            var scratch = Path.Combine(Engine.Data, "Check-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var portable = new ComputerProfile(scratch, "demo");
+                portable.Save("Portable test");
+                Check(portable.Read() == "Portable test" && Directory.Exists(Path.Combine(scratch, "Computers")),
+                    "portable computer alias");
+            }
+            finally { if (Directory.Exists(scratch)) Directory.Delete(scratch, true); }
             return;
         }
         if (args.Contains("--stub"))
@@ -49,6 +58,12 @@ partial class Tests
             return;
         }
         CheckPlans();
+        CheckProfiles();
+        if (args.Contains("--overview-preview"))
+        {
+            PreviewOverview();
+            return;
+        }
         if (args.Contains("--layout-only"))
         {
             var layout = new MainWindow();
@@ -148,6 +163,7 @@ partial class Tests
         window.Show();
         window.UpdateLayout();
         CheckLayout(window, false);
+        CheckRename();
         CheckRunHistory();
         CheckDiagnostics(args.Contains("--history-preview"));
         CheckRecovery();
