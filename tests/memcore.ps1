@@ -18,6 +18,8 @@ Test-MemCoreCommand @('--sweep','512') 4 'MemCore *'
 Test-MemCoreCommand @('--sweep','1','extra') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','2147483648','--passes','1') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','0') 4 'MemCore *'
+Test-MemCoreCommand @('--mib','1','--passes','1','--threads','3','--renew') 4 'MemCore *'
+Test-MemCoreCommand @('--mib','1','--passes','2','--threads','3','--unknown') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','21') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','-1','--passes','1') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','auto','--passes','1','--threads','0') 4 'MemCore *'
@@ -32,6 +34,17 @@ try {
 } finally { $mutex.Dispose() }
 Test-MemCoreCommand @('--diagnose','--mib','1') 4 'MemCore *'
 if ($Smoke) {
+    $renewed = & $Exe --mib 1 --passes 3 --threads 3 --renew
+    $changes = @($renewed -match '^(buffer|released) ')
+    if ($LASTEXITCODE -or $renewed[-1] -ne 'passed' -or $changes.Count -ne 5 -or
+        @($renewed -like 'progress *').Count -ne 93 -or @($renewed -like 'metric *').Count -ne 33) {
+        throw 'Incomplete buffer rotation'
+    }
+    foreach ($pass in 1..3) {
+        if ($changes[2*$pass-2] -notmatch "^buffer $pass 1 (\d+)$" -or [int]$Matches[1] -lt 512 -or
+            ($pass -lt 3 -and $changes[2*$pass-1] -ne "released $pass")) { throw 'Buffer sequence' }
+    }
+    Write-Output 'OK three allocations, two intermediate releases'
     $cases = & $Exe --diagnose
     if ($LASTEXITCODE -or $cases.Count -ne 13 -or $cases[0] -notmatch '^clean (AVX2|SSE2)$' -or
         $cases[-1] -ne 'complete') { throw 'Incomplete diagnostic' }

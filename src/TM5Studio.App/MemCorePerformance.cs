@@ -10,7 +10,7 @@ internal sealed record AlgorithmRate(double TotalMs, double WriteMs, double Veri
 internal sealed record TeamResult(int Threads, double Ms, double Write, double Verify);
 
 internal sealed record MemCorePerformance(int MiB, int Threads, string Simd, AlgorithmRate[] Algorithms,
-    TeamResult[]? Teams = null)
+    TeamResult[]? Teams = null, bool Renewed = false)
 {
     internal double Total => Algorithms.Sum(x => x.TotalMs);
     internal TeamResult Summary => new(Threads, Total,
@@ -23,7 +23,7 @@ internal sealed record MemCorePerformance(int MiB, int Threads, string Simd, Alg
             Teams.All(x => x is { Threads: >= 1 and <= 16, Ms: > 0, Write: > 0, Verify: > 0 }));
 
     internal bool Comparable(MemCorePerformance other) => Valid && other.Valid && other.MiB == MiB &&
-        Algorithms.Length == other.Algorithms.Length && (Teams == null) == (other.Teams == null);
+        Renewed == other.Renewed && Algorithms.Length == other.Algorithms.Length && (Teams == null) == (other.Teams == null);
 }
 
 // Aggregate raw counter ticks per algorithm, then normalize to one pass.

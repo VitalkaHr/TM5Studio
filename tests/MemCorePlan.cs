@@ -4,6 +4,24 @@ partial class Tests
 {
     static void CheckMemCorePlan()
     {
+        Check(MemoryBudget.Calculate(new(8192, 4096, 2048)) == new MemoryBudget(4096, 4096, 512, 1536)
+            && MemoryBudget.Calculate(new(8192, 4096, 8192)).Limit == 3072
+            && MemoryBudget.Calculate(new(8192, 511, 4096)).Limit == 0, "memory reserve and commit limit");
+        foreach (bool auto in new[] { true, false })
+        {
+            var session = new BufferSession(true, 2, auto);
+            Check(session.Accept(["buffer", "1", "64", "512"], 64, 0)
+                && !session.Accept(["buffer", "2", "64", "512"], 64, 1)
+                && !session.Accept(["released", "1"], 64, 0)
+                && session.Accept(["released", "1"], 64, 1) && !session.Complete && session.Active == null
+                && session.Accept(["buffer", "2", "48", "512"], 64, 1) == auto
+                && session.Complete == auto, $"renewal order and resize auto={auto}");
+        }
+        var fixedSession = new BufferSession(false, 2, false);
+        Check(!fixedSession.Accept(["buffer", "1", "1", "511"], 1, 0)
+            && fixedSession.Accept(["buffer", "1", "1", "512"], 1, 0)
+            && !fixedSession.Accept(["released", "1"], 1, 1) && fixedSession.Complete,
+            "fixed buffer remains across passes");
         int[] counts = [2, 2, 2, 2, 2, 2, 6, 4, 3, 4, 2];
         Check(MemCoreProgress.StepsPerPass == 31, "MemCore plan length");
         foreach (int passes in new[] { 1, 2, 20 })

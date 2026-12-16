@@ -48,6 +48,8 @@ partial class Tests
             "MemCore controls inside content");
         Check(dialog.Memory.SelectedItem.Equals(64) && dialog.Passes.SelectedItem.Equals(1)
             && dialog.Options.IsEnabled, "MemCore idle defaults");
+        Check(dialog.Renew.IsChecked == false && dialog.Testing.Text == "0 МиБ"
+            && dialog.Available.Text.Contains("МиБ") && dialog.Reserve.Text.Contains("МиБ"), "live memory panel");
         dialog.Preset.SelectedIndex = 1;
         Check(dialog.Memory.SelectedItem.Equals(512) && dialog.Passes.SelectedItem.Equals(3), "Standard preset");
         dialog.Preset.SelectedIndex = 2;
@@ -133,6 +135,29 @@ partial class Tests
         File.WriteAllText(Path.Combine(historyRoot, "old.json"), "{\"Title\":\"alpha2\",\"Percent\":100}");
         Check(new MemCoreHistory(historyRoot).Recent().Any(x => x.Title == "alpha2" && x.Heat == null),
             "MemCore alpha.2 compatibility");
+        dialog.Renew.IsChecked = true;
+        Check(dialog.Passes.SelectedIndex == 1, "renewal requires two passes");
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpUntil(() => dialog.Options.IsEnabled);
+        var renewed = new MemCoreHistory(historyRoot).Recent().MaxBy(x => x.Started)!;
+        Check(renewed is { Buffers: [{ Pass: 1, MiB: 1 }, { Pass: 2, MiB: 1 }],
+            Performance.Renewed: true, Percent: 100 } && dialog.Testing.Text == "0 МиБ" &&
+            !renewed.Performance.Comparable(metrics), "renewed session and metrics isolation");
+        dialog.Passes.SelectedIndex = 0;
+        Check(dialog.Renew.IsChecked == false, "single pass disables renewal");
+
+        // Keep real hardware and live counters out of the documentation screenshot.
+        var preview = new MemCoreWindow(Path.Combine(historyRoot, "preview"));
+        preview.Show();
+        preview.Installed.Text = "Пример   ·   установлено 16 384 МиБ   ·   Windows 16 128 МиБ   ·   аппаратный резерв ≈ 256 МиБ";
+        preview.Used.Text = "8 192 МиБ";
+        preview.Available.Text = "7 936 МиБ";
+        preview.Reserve.Text = "1 984 МиБ";
+        preview.Capacity.Text = "Лимит теста сейчас 5 952 МиБ   ·   свободный лимит выделения 12 288 МиБ";
+        preview.Renew.IsChecked = true;
+        preview.UpdateLayout();
+        Save(preview, "research/memcore/window-example.png");
+        preview.Close();
         dialog.Close();
     }
 

@@ -23,6 +23,8 @@ internal sealed class MemCoreProgress(int passes)
     bool invalid;
     internal bool Complete => !invalid && completed == StepsPerPass * passes;
     internal int CurrentPass => Math.Min(passes, completed / StepsPerPass + 1);
+    internal int CompletedPasses => completed / StepsPerPass;
+    internal bool AtBoundary => completed % StepsPerPass == 0;
     internal string Description => Complete ? "Завершение проверки" :
         $"{Plan[algorithm].Name} · {Plan[algorithm].Phases[phase]}";
 

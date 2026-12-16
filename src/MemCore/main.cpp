@@ -27,7 +27,7 @@ bool cancelled(bool pipe) {
 
 // Bounded ASCII messages, one per line. No locale or runtime DLL required.
 struct Line {
-    char data[160];
+    char data[192];
     unsigned used = 0;
     void put(char c) { if (used < sizeof data) data[used++] = c; }
     Line& add(const char* s) {
@@ -262,13 +262,21 @@ DWORD WINAPI work(void* context) {
 }
 
 // Keep both halves of each block pair on the same thread.
-bool openTeam(Word* data, Word words, unsigned count, LPTHREAD_START_ROUTINE entry = work) {
+bool partition(Word* data, Word words, unsigned count) {
     if (!count || count > maxThreads || words % pairWords || words / pairWords < count) return false;
     for (unsigned n = 0; n < count; ++n) {
         auto& j = jobs[n];
         j.data = data;
         j.begin = words / pairWords * n / count * pairWords;
         j.end = words / pairWords * (n + 1) / count * pairWords;
+    }
+    return true;
+}
+
+bool openTeam(Word* data, Word words, unsigned count, LPTHREAD_START_ROUTINE entry = work) {
+    if (!partition(data, words, count)) return false;
+    for (unsigned n = 0; n < count; ++n) {
+        auto& j = jobs[n];
         j.start = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         ready[n] = j.done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!j.start || !j.done) return false;
@@ -326,16 +334,16 @@ struct Probe { Word index, mask; };
 
 Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result,
             bool demo = false, unsigned inject = kinds, unsigned injectPhase = 1,
-            const Probe* probe = nullptr) {
+            const Probe* probe = nullptr, unsigned singlePass = 0) {
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
     Word ticks[2] = {}, volume[2] = {};
     ULONGLONG checkAt = GetTickCount64() + 250;
     bool pressure = false;
-    unsigned step = 0;
+    unsigned step = singlePass ? (singlePass - 1) * stepsPerPass : 0;
     Word totalTicks = 0, writeTicks = 0;
     __atomic_store_n(&failed, 0, __ATOMIC_RELAXED);
-    for (unsigned pass = 1; pass <= passes; ++pass)
+    for (unsigned pass = singlePass ? singlePass : 1; pass <= (singlePass ? singlePass : passes); ++pass)
     for (unsigned kind = probe ? inject : 0; kind < (probe ? inject + 1 : kinds); ++kind)
     for (unsigned phase = 0; phase < phases[kind]; ++phase) {
         if (cancelled(pipe)) return Stopped;
@@ -450,11 +458,18 @@ Status diagnose(unsigned count, bool avx) {
     return complete ? Passed : Mismatch;
 }
 
-unsigned budget(Word physical, Word commit) {
+unsigned budget(Word physical, Word commit, unsigned* reserved = nullptr) {
     Word free = (physical < commit ? physical : commit) / MiB;
     if (free <= 512) return 0;
     Word reserve = free / 4 > 512 ? free / 4 : 512;
+    if (reserved) *reserved = unsigned(reserve);
     return unsigned(free - reserve);
+}
+
+unsigned availableMiB(unsigned& reserved) {
+    MEMORYSTATUSEX stats;
+    stats.dwLength = sizeof stats;
+    return GlobalMemoryStatusEx(&stats) ? budget(stats.ullAvailPhys, stats.ullAvailPageFile, &reserved) : 0;
 }
 
 bool tm5Busy() {
@@ -493,11 +508,14 @@ int run(int argc, wchar_t** args) {
     unsigned count = system.dwNumberOfProcessors > 4 ? 4 : system.dwNumberOfProcessors;
     unsigned mib = 0, passes = 0;
     bool automatic = false;
-    if ((length == 5 || length == 7) && !lstrcmpW(args[1], L"--mib") && !lstrcmpW(args[3], L"--passes")) {
+    bool renew = length == 8 && !lstrcmpW(args[7], L"--renew");
+    bool report = renew || (length == 8 && !lstrcmpW(args[7], L"--report"));
+    if ((length == 5 || length == 7 || report) && !lstrcmpW(args[1], L"--mib") && !lstrcmpW(args[3], L"--passes")) {
         automatic = !lstrcmpW(args[2], L"auto");
         mib = parse(args[2], 2147483647);
         passes = parse(args[4], 20);
-        if (length == 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
+        if (length >= 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
+        if (renew && passes < 2) passes = 0;
     }
     bool adaptive = length == 6 && !lstrcmpW(args[5], L"--adaptive");
     bool diagnostic = adaptive || (length == 6 && !lstrcmpW(args[5], L"--fixed"));
@@ -509,10 +527,11 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew]] | --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
+    unsigned reserved = 0;
     if (demo) count = 3;
     if (!demo || diagnosticRun) {
         if (cancelled(pipe)) { Line().add("stopped").send(); return Stopped; }
@@ -522,9 +541,7 @@ int run(int argc, wchar_t** args) {
             Line().add("busy").send();
             return Fault;
         }
-        MEMORYSTATUSEX stats;
-        stats.dwLength = sizeof stats;
-        unsigned available = GlobalMemoryStatusEx(&stats) ? budget(stats.ullAvailPhys, stats.ullAvailPageFile) : 0;
+        unsigned available = availableMiB(reserved);
         if (automatic) mib = available;
         if (!diagnosticRun && (!mib || mib > available)) {
             Line().add("memory").send();
@@ -540,6 +557,7 @@ int run(int argc, wchar_t** args) {
     Result r;
     Word words = size / sizeof(Word);
     Status status = Fault;
+    bool renewalFailed = false;
     if (measuring) status = sweep::run(data, size / 2, pipe, count, length, adaptive);
     else if (openTeam(data, words, count)) {
         if (diagnosticRun) status = diagnose(count, avx);
@@ -550,16 +568,42 @@ int run(int argc, wchar_t** args) {
                 && (!avx || selfTest(count, true, r));
             interrupt(CTRL_C_EVENT);
             status = ok && scan(count, 1, false, false, r, true) == Stopped ? Passed : Fault;
-        } else status = scan(count, passes, avx, pipe, r);
+        } else {
+            for (unsigned pass = 1; pass <= passes; ++pass) {
+                if (pass > 1) {
+                    // scan returns Passed only after all done events. Workers are
+                    // idle until the next partition has been published.
+                    if (!VirtualFree(data, 0, MEM_RELEASE)) { status = Fault; break; }
+                    data = nullptr;
+                    if (!Line().add("released").number(pass-1).send() || cancelled(pipe)) {
+                        status = Stopped; break;
+                    }
+                    unsigned available = availableMiB(reserved);
+                    if (automatic) mib = available;
+                    if (!mib || mib > available) { renewalFailed = true; status = Fault; break; }
+                    if (cancelled(pipe)) { status = Stopped; break; }
+                    size = mib * MiB;
+                    data = static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+                    if (!data) { renewalFailed = true; status = Fault; break; }
+                    if (!partition(data, size / sizeof(Word), count)) { status = Fault; break; }
+                }
+                if (report && !Line().add("buffer").number(pass).number(mib).number(reserved).send()) {
+                    status = Stopped; break;
+                }
+                status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, renew ? pass : 0);
+                if (!renew || status != Passed) break;
+            }
+        }
     }
     closeTeam(count);
-    if (!VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
+    if (data && !VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
     if (diagnosticRun) Line().add(status == Passed ? "complete" : status == Mismatch ? "missed" : "fault").send();
     else if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
     else if (measuring && status == Passed) Line().add("done").send();
     else if (status == Mismatch)
         Line().add("mismatch").number(r.pass).number(r.kind).number(r.offset)
             .number(r.expected, 16).number(r.actual, 16).number(r.thread).number(r.phase).send();
+    else if (renewalFailed) Line().add("renewal").send();
     else if (status == Pressure) Line().add("pressure").send();
     else Line().add(status == Passed ? "passed" : status == Stopped ? "stopped" : "fault").send();
     return status == Pressure ? Fault : status;

@@ -16,6 +16,32 @@ public partial class MemCoreWindow : Window
 {
     readonly MemCoreHistory history;
     readonly string sweepFolder;
+    readonly int? installedMiB = MemoryBudget.Installed();
+    BufferAllocation? activeBuffer;
+
+    void UpdateMemory()
+    {
+        static string Size(int? value) => value.HasValue ? $"{value:N0} МиБ" : "—";
+        Testing.Text = Size(activeBuffer?.MiB ?? 0);
+        if (MemoryState.Read() is not { } state)
+        {
+            Used.Text = Available.Text = "—";
+            Reserve.Text = Size(activeBuffer?.Reserve);
+            Installed.Text = $"Установлено {Size(installedMiB)} · нет данных Windows";
+            Capacity.Text = "Не удалось оценить доступный объём.";
+            return;
+        }
+        var budget = MemoryBudget.Calculate(state);
+        int? hardware = installedMiB >= state.Total ? installedMiB - state.Total : null;
+        Installed.Text = $"Установлено {Size(installedMiB)}   ·   Windows {Size(state.Total)}   ·   аппаратный резерв ≈ {Size(hardware)}";
+        Used.Text = Size(budget.Used);
+        Available.Text = Size(budget.Available);
+        Reserve.Text = Size(activeBuffer?.Reserve ?? budget.Reserve);
+        if (activeBuffer is { } buffer)
+            Capacity.Text = $"Буфер {buffer.Pass}   ·   {100.0 * buffer.MiB / state.Total:F1} % памяти Windows   ·   проверяется только выделенный буфер";
+        else
+            Capacity.Text = $"Лимит теста сейчас {Size(budget.Limit)}   ·   свободный лимит выделения {Size(state.CommitFree)}";
+    }
 
     void OpenDiagnostic(object sender, RoutedEventArgs e)
     {
@@ -34,7 +60,11 @@ public partial class MemCoreWindow : Window
     internal MemCoreWindow(string folder, SensorMonitor? monitor = null)
     {
         InitializeComponent();
-        WindowFit.Attach(this, 465, 742, (w, _) => new Size(465, w < 580 ? 800 : 742));
+        WindowFit.Attach(this, 465, 860, (w, _) => new Size(465, w < 580 ? 960 : 860));
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) => UpdateMemory();
+        Loaded += (_, _) => { UpdateMemory(); timer.Start(); };
+        Closed += (_, _) => timer.Stop();
         sensors = monitor;
         History.SelectionChanged += (_, _) => SelectedHistory();
         SelectedHistory();
@@ -45,6 +75,14 @@ public partial class MemCoreWindow : Window
         Memory.SelectedIndex = 2;
         Passes.ItemsSource = Enumerable.Range(1, 20);
         Passes.SelectedIndex = 0;
+        Renew.Checked += (_, _) =>
+        {
+            if (Passes.SelectedIndex == 0) Passes.SelectedIndex = 1;
+        };
+        Passes.SelectionChanged += (_, _) =>
+        {
+            if (Passes.SelectedIndex == 0) Renew.IsChecked = false;
+        };
         Threads.ItemsSource = Enumerable.Range(1, 16).Cast<object>().Append("Авто").ToArray();
         Threads.SelectionChanged += (_, _) => UpdateHint();
         Threads.SelectedIndex = Math.Clamp(Environment.ProcessorCount, 1, 4) - 1;
@@ -168,6 +206,7 @@ public partial class MemCoreWindow : Window
             (3, ["pressure"]) => ("Остановка из-за нехватки памяти", "Осталось менее 256 МиБ доступной памяти или лимита выделения, либо опрос недоступен."),
             (2, ["stopped"]) => ("Остановлено", "Проверка прервана до завершения."),
             (3, ["busy"]) => ("Запуск отменён", "Закройте другой тест TM5 или MemCore и повторите попытку."),
+            (3, ["renewal"]) => ("Не удалось выделить новый буфер", "Предыдущий буфер освобождён. Проверьте запас памяти или уменьшите объём."),
             (3, ["memory" or "allocation"]) => ("Недостаточно памяти", "Уменьшите объём. Резерв при старте — 25 %, минимум 512 МиБ."),
             _ => ("Сбой движка", $"Нет подтверждённого результата. Код выхода {code}.")
         };
@@ -197,7 +236,7 @@ public partial class MemCoreWindow : Window
         bool automatic = Threads.SelectedItem is string;
         busy = true;
         stopRequested = false;
-        DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = CompareButton.IsEnabled = SweepButton.IsEnabled = false;
+        Renew.IsEnabled = DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = CompareButton.IsEnabled = SweepButton.IsEnabled = false;
         RunButton.Content = "Остановить";
         try
         {
@@ -218,12 +257,14 @@ public partial class MemCoreWindow : Window
             var passes = (int)Passes.SelectedItem;
             var requested = Memory.SelectedItem is int size ? size.ToString() : "auto";
             int threads = automatic ? recommended!.Value : (int)Threads.SelectedItem;
-            RefreshHistory(await RunOnce(exe, requested, passes, threads, Preset.Text, 0, 1));
+            bool renew = Renew.IsChecked == true;
+            RefreshHistory(await RunOnce(exe, requested, passes, threads,
+                renew ? Preset.Text + " · новый буфер" : Preset.Text, 0, 1, renew));
         }
         finally
         {
             busy = false;
-            DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = SweepButton.IsEnabled = true;
+            Renew.IsEnabled = DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = SweepButton.IsEnabled = true;
             RunButton.Content = "Запустить";
             UpdateHint();
             SelectedHistory();
@@ -270,9 +311,11 @@ public partial class MemCoreWindow : Window
     }
 
     async Task<MemCoreEntry> RunOnce(string exe, string requested, int passes, int threads,
-        string profile, int index, int runs)
+        string profile, int index, int runs, bool renew = false)
     {
         var metrics = new MemCoreMetrics(passes);
+        var buffers = new BufferSession(renew, passes, requested == "auto");
+        string mode = renew ? "--renew" : "--report";
         MemCorePerformance? performance = null;
         int measuredSize = 0;
         string simd = "";
@@ -289,7 +332,7 @@ public partial class MemCoreWindow : Window
             sensors.Changed += RecordCpu;
             RecordCpu();
         }
-        var start = new ProcessStartInfo(exe, $"--mib {requested} --passes {passes} --threads {threads} --pipe")
+        var start = new ProcessStartInfo(exe, $"--mib {requested} --passes {passes} --threads {threads} {mode} --pipe")
         {
             CreateNoWindow = true, UseShellExecute = false,
             RedirectStandardInput = true, RedirectStandardOutput = true
@@ -323,6 +366,20 @@ public partial class MemCoreWindow : Window
                     if (RunButton.IsEnabled) Stage.Text = Label(1);
                     Details.Text = progress.Description;
                 }
+                if (fields[0] is "buffer" or "released")
+                {
+                    if (!configured || !progress.AtBoundary || !buffers.Accept(fields, measuredSize, progress.CompletedPasses))
+                    {
+                        invalid = true;
+                        continue;
+                    }
+                    activeBuffer = buffers.Active;
+                    UpdateMemory();
+                    if (activeBuffer is { } b)
+                        Configuration.Text = $"{b.MiB} МиБ · {threads} пот. · {simd}";
+                    else Details.Text = "Повторная проверка запаса памяти…";
+                    continue;
+                }
                 if (fields[0] == "metric") metrics.Add(fields);
                 if (fields is ["speed", var write, var read] && ulong.TryParse(write, out var written)
                     && ulong.TryParse(read, out var verified))
@@ -333,9 +390,9 @@ public partial class MemCoreWindow : Window
                 }
                 if (fields[0] == "progress")
                 {
-                    if (!configured || fields.Length != 5 || !int.TryParse(fields[1], out int p)
+                    if (!configured || activeBuffer == null || fields.Length != 5 || !int.TryParse(fields[1], out int p)
                         || !int.TryParse(fields[2], out int pass) || !int.TryParse(fields[3], out int k)
-                        || !int.TryParse(fields[4], out int phase) || !progress.Accept(pass, k, phase, p))
+                        || !int.TryParse(fields[4], out int phase) || (renew && activeBuffer.Pass != pass) || !progress.Accept(pass, k, phase, p))
                     {
                         invalid = true;
                         continue;
@@ -348,10 +405,16 @@ public partial class MemCoreWindow : Window
             }
             await worker.WaitForExitAsync();
             var measured = metrics.Finish(measuredSize, threads, simd);
-            bool complete = progress.Complete && !invalid && measured != null &&
+            bool complete = buffers.Complete && progress.Complete && !invalid && measured != null &&
                 rates.Count == passes * MemCoreProgress.Plan.Length;
-            if (complete && worker.ExitCode == 0 && last == "passed") performance = measured;
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
+            if (complete && worker.ExitCode == 0 && last == "passed")
+            {
+                if (buffers.Allocations.All(b => b.MiB == measuredSize))
+                    performance = measured! with { Renewed = renew };
+                else Details.Text += " Объём менялся, сравнение времени недоступно.";
+                if (renew) Details.Text += $" Выделений — {buffers.Allocations.Count}. Физические страницы могут повторяться.";
+            }
             if (!complete && worker.ExitCode == 0 && last == "passed")
                 Details.Text = "Получены не все этапы или замеры. Проверьте, что Studio и MemCore из одной сборки.";
             if (worker.ExitCode is < 0 or > 3 || last == "fault" ||
@@ -366,6 +429,8 @@ public partial class MemCoreWindow : Window
         }
         finally
         {
+            activeBuffer = null;
+            UpdateMemory();
             clock.Stop();
             if (sensors != null) sensors.Changed -= RecordCpu;
             worker?.Dispose();
@@ -373,7 +438,7 @@ public partial class MemCoreWindow : Window
         }
         return new(started, clock.ElapsedMilliseconds, requested, passes,
             Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text,
-            profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance);
+            profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance, runs == 1 ? buffers.Allocations.ToArray() : null);
     }
 
     void Compare(object sender, RoutedEventArgs e)
