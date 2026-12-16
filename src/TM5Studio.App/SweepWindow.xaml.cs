@@ -14,17 +14,73 @@ public partial class SweepWindow : Window
     Process? worker;
     bool closePending, stopping;
     SweepResult? displayed;
+    RamTimings? pending;
+
+    void ImportClick(object sender, RoutedEventArgs e)
+    {
+        if (pending == null)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "CPU-Z TXT|*.txt" };
+            if (dialog.ShowDialog(this) != true) return;
+            try
+            {
+                pending = RamTimings.Read(dialog.FileName);
+                if (pending == null) { Status.Text = "В разделе Chipset не найдены все четыре тайминга."; return; }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Status.Text = "Не удалось прочитать отчёт CPU-Z.";
+                return;
+            }
+        }
+        else pending = null;
+        UpdateTimingLabel();
+    }
+
+    void UpdateTimingLabel()
+    {
+        TimingLabel.Text = pending == null ? "Новый замер · тайминги не указаны"
+            : $"Следующий замер · CPU-Z TXT · {pending} (CL-tRCD-tRP-tRAS)";
+        Import.Content = pending == null ? "Тайминги из CPU-Z…" : "Убрать тайминги";
+    }
+
+    void ExportClick(object sender, RoutedEventArgs e)
+    {
+        if (worker != null || displayed is not { Valid: true } result) return;
+        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "CSV|*.csv",
+            FileName = $"MemCore-{result.Started:yyyyMMdd-HHmmss}-{result.Threads}T.csv" };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            SweepReport.Export(result, dialog.FileName);
+            Status.Text = "Отчёт CSV сохранён. " + Quality(result);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Не удалось сохранить CSV. Проверьте доступ к файлу.";
+        }
+    }
+
+    static string Quality(SweepResult result) =>
+        $"Медиана из {result.Repeats} · точек с разбросом >20 % — {result.Points.Count(p => p.Noise != 0)} из {result.Points.Length}";
 
     internal SweepWindow(string directory)
     {
         folder = directory;
         InitializeComponent();
         WindowFit.Attach(this, 610, 600);
+        SizeChanged += (_, _) =>
+        {
+            DelayGraph.Height = SpeedGraph.Height = ActualHeight < 680 ? 46 : 85;
+            Graphs.Visibility = ActualHeight < 480 ? Visibility.Collapsed : Visibility.Visible;
+        };
+        Threads.ItemsSource = Enumerable.Range(1, Math.Min(16, Environment.ProcessorCount));
+        Threads.SelectedIndex = 0;
         Limit.ItemsSource = Limits.Select(x => $"{x} МиБ");
         Limit.SelectionChanged += (_, _) =>
         {
             if (Limit.SelectedIndex >= 0)
-                Budget.Text = $"Один поток · три замера на размер · до {2 * Limits[Limit.SelectedIndex]} МиБ под буферы";
+                Budget.Text = $"Задержка в один поток · 5 повторов · до {2 * Limits[Limit.SelectedIndex]} МиБ под буферы";
         };
         Limit.SelectedIndex = 2;
         History.SelectionChanged += (_, _) =>
@@ -32,7 +88,8 @@ public partial class SweepWindow : Window
             if (History.SelectedItem is SweepResult result)
             {
                 Render(result);
-                Status.Text = "Сохранённые измерения · медиана трёх повторов";
+                Export.IsEnabled = true;
+                Status.Text = Quality(result);
             }
         };
         DelayGraph.SizeChanged += (_, _) => Draw();
@@ -61,7 +118,9 @@ public partial class SweepWindow : Window
         displayed = result;
         string Cache(int value) => value > 0 ? SweepPoint.Size(value) : "—";
         Caches.Text = $"L1 данных   {Cache(result.L1)}     L2   {Cache(result.L2)}     L3   {Cache(result.L3)}     ·     " +
-            (result.Pinned ? "Один логический процессор" : "Без привязки к ядру");
+            (result.Pinned ? "С привязкой" : "Без привязки") +
+            $" · чтение, запись, копирование — {result.Threads} пот." +
+            (result.Timings == null ? "" : $" · CPU-Z TXT {result.Timings}");
         Progress.Value = 100.0 * result.Points.Length / SweepResult.Count(result.Limit);
         Rows.Children.Clear();
         foreach (var p in result.Points)
@@ -150,14 +209,16 @@ public partial class SweepWindow : Window
     {
         if (worker != null) { Stop(); return; }
         int limit = Limits[Limit.SelectedIndex];
-        var sweep = new MemorySweep(limit);
+        int threads = Threads.SelectedIndex + 1;
+        var sweep = new MemorySweep(limit, threads, pending);
+        Export.IsEnabled = Import.IsEnabled = Threads.IsEnabled = false;
         History.IsEnabled = Limit.IsEnabled = false;
         History.SelectedIndex = -1;
         Start.Content = "Остановить";
         stopping = false;
         Status.Text = "Подготовка буферов…";
         Render(sweep.Snapshot());
-        var info = new ProcessStartInfo(System.IO.Path.Combine(AppContext.BaseDirectory, "MemCore.exe"), $"--sweep {limit} --pipe")
+        var info = new ProcessStartInfo(System.IO.Path.Combine(AppContext.BaseDirectory, "MemCore.exe"), $"--sweep {limit} --threads {threads} --pipe")
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
         };
@@ -185,13 +246,16 @@ public partial class SweepWindow : Window
                 return;
             }
             var completed = sweep.Snapshot();
+            pending = null;
+            UpdateTimingLabel();
+            Export.IsEnabled = true;
             try
             {
                 completed.Save(folder);
                 var previous = SweepResult.Recent(folder).Where(x => x.Started != completed.Started).Take(99);
                 History.ItemsSource = previous.Prepend(completed).ToList();
                 History.SelectedIndex = 0;
-                Status.Text = "Измерения завершены и сохранены · медиана трёх повторов";
+                Status.Text = "Сохранено · " + Quality(completed);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -207,7 +271,7 @@ public partial class SweepWindow : Window
         {
             worker?.Dispose();
             worker = null;
-            History.IsEnabled = Limit.IsEnabled = Start.IsEnabled = true;
+            Import.IsEnabled = Threads.IsEnabled = History.IsEnabled = Limit.IsEnabled = Start.IsEnabled = true;
             Start.Content = "Измерить";
             if (closePending) Close();
         }

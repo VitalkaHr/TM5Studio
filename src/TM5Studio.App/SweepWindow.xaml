@@ -17,21 +17,28 @@
        Content="Измерить" Background="#67E1BF" Foreground="#102A28" FontWeight="SemiBold"/>
      <ComboBox x:Name="Limit" DockPanel.Dock="Right" Margin="8,0,10,0" Width="104"/>
      <TextBlock Text="Буфер до" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#B8C6D9"/>
+     <ComboBox x:Name="Threads" DockPanel.Dock="Right" Width="50" Margin="6,0,12,0"/>
+     <TextBlock Text="Потоки" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#B8C6D9"/>
      <TextBlock Text="Кэш и память" FontSize="23" FontWeight="SemiBold"/>
     </DockPanel>
     <TextBlock x:Name="Budget" Foreground="#B8C6D9" Margin="0,6,0,10" TextWrapping="Wrap"/>
     <DockPanel>
+     <Button x:Name="Import" Content="Тайминги из CPU-Z…" Click="ImportClick" DockPanel.Dock="Right" Height="28" Width="154"/>
+     <TextBlock x:Name="TimingLabel" VerticalAlignment="Center" Text="Новый замер · тайминги не указаны" Foreground="#B8C6D9"/>
+    </DockPanel>
+    <DockPanel Margin="0,6,0,0">
+     <Button x:Name="Export" Content="Сохранить CSV…" Click="ExportClick" IsEnabled="False" DockPanel.Dock="Right" Width="154" Margin="8,0,0,0"/>
      <TextBlock Text="История" VerticalAlignment="Center" Foreground="#B8C6D9" Margin="0,0,12,0"/>
      <ComboBox x:Name="History" DisplayMemberPath="Summary"/>
     </DockPanel>
     <TextBlock x:Name="Status" Foreground="#FFD18B" Margin="0,10,0,4" TextWrapping="Wrap"/>
     <ProgressBar x:Name="Progress" Height="4" Background="#314052" Foreground="#67E1BF" BorderThickness="0"/>
     <TextBlock x:Name="Caches" Margin="0,10,0,9" Foreground="#B8C6D9" TextWrapping="Wrap"/>
-    <UniformGrid Columns="2">
+    <UniformGrid Columns="2" x:Name="Graphs">
      <Border Background="#161F2D" CornerRadius="10" Padding="12" Margin="0,0,6,0">
       <StackPanel>
        <TextBlock Foreground="Orange" Text="Задержка · нс" FontWeight="SemiBold"/>
-       <Canvas x:Name="DelayGraph" Height="108" Margin="0,7" ClipToBounds="True"/>
+       <Canvas x:Name="DelayGraph" Height="85" Margin="0,7" ClipToBounds="True"/>
        <TextBlock x:Name="DelayScale" FontSize="12" Foreground="#B8C6D9"/>
       </StackPanel>
      </Border>
@@ -41,7 +48,7 @@
         <Run Foreground="#62C6FF" Text="Чтение"/><Run Text="  "/><Run Foreground="#67E1BF" Text="Запись"/>
         <Run Text="  "/><Run Foreground="#C3A6FF" Text="Копирование"/>
        </TextBlock>
-       <Canvas x:Name="SpeedGraph" Height="108" Margin="0,7" ClipToBounds="True"/>
+       <Canvas x:Name="SpeedGraph" Height="85" Margin="0,7" ClipToBounds="True"/>
        <TextBlock x:Name="SpeedScale" FontSize="12" Foreground="#B8C6D9"/>
       </StackPanel>
      </Border>

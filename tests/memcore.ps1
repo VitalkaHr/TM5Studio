@@ -9,6 +9,9 @@ function Test-MemCoreCommand([string[]]$Arguments, [int]$Code, [string]$Expected
 }
 Test-MemCoreCommand @('--self-test') 0 'self-test ok'
 Test-MemCoreCommand @('--sweep','0') 4 'MemCore *'
+Test-MemCoreCommand @('--sweep','1','--threads','0') 4 'MemCore *'
+Test-MemCoreCommand @('--sweep','1','--threads','17') 4 'MemCore *'
+Test-MemCoreCommand @('--sweep','1','--passes','2') 4 'MemCore *'
 Test-MemCoreCommand @('--sweep','512') 4 'MemCore *'
 Test-MemCoreCommand @('--sweep','1','extra') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','2147483648','--passes','1') 4 'MemCore *'

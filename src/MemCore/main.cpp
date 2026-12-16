@@ -241,7 +241,7 @@ DWORD WINAPI work(void* context) {
 }
 
 // Keep both halves of each block pair on the same thread.
-bool openTeam(Word* data, Word words, unsigned count) {
+bool openTeam(Word* data, Word words, unsigned count, LPTHREAD_START_ROUTINE entry = work) {
     if (!count || count > maxThreads || words % pairWords || words / pairWords < count) return false;
     for (unsigned n = 0; n < count; ++n) {
         auto& j = jobs[n];
@@ -251,7 +251,7 @@ bool openTeam(Word* data, Word words, unsigned count) {
         j.start = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         ready[n] = j.done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!j.start || !j.done) return false;
-        j.thread = CreateThread(nullptr, 0, work, &j, 0, nullptr);
+        j.thread = CreateThread(nullptr, 0, entry, &j, 0, nullptr);
         if (!j.thread) return false;
     }
     return true;
@@ -437,11 +437,15 @@ int run(int argc, wchar_t** args) {
         passes = parse(args[4], 20);
         if (length == 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
     }
-    unsigned limit = length == 3 && !lstrcmpW(args[1], L"--sweep") ? parse(args[2], 256) : 0;
+    unsigned limit = (length == 3 || length == 5) && !lstrcmpW(args[1], L"--sweep") ? parse(args[2], 256) : 0;
     bool measuring = limit == 1 || limit == 8 || limit == 64 || limit == 256;
-    if (measuring) mib = limit * 2;
+    if (measuring) {
+        count = length == 3 ? 1 : !lstrcmpW(args[3], L"--threads") ? parse(args[4], maxThreads) : 0;
+        measuring = count && count <= system.dwNumberOfProcessors;
+        if (measuring) mib = limit * 2;
+    }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 | --self-test | --help").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 [--threads 1..16] | --self-test | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
@@ -472,7 +476,7 @@ int run(int argc, wchar_t** args) {
     Result r;
     Word words = size / sizeof(Word);
     Status status = Fault;
-    if (measuring) status = sweep::run(data, size / 2, pipe);
+    if (measuring) status = sweep::run(data, size / 2, pipe, count, length == 5);
     else if (openTeam(data, words, count)) {
         if (demo) {
             bool ok = budget(512 * MiB, 2048 * MiB) == 0 && budget(4096 * MiB, 513 * MiB) == 1
@@ -483,7 +487,7 @@ int run(int argc, wchar_t** args) {
             status = ok && scan(count, 1, false, false, r, true) == Stopped ? Passed : Fault;
         } else status = scan(count, passes, avx, pipe, r);
     }
-    if (!measuring) closeTeam(count);
+    closeTeam(count);
     if (!VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
     if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
     else if (measuring && status == Passed) Line().add("done").send();

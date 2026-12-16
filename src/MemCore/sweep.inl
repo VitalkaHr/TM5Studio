@@ -1,23 +1,19 @@
-// Single-worker working-set sweep. Timing includes only the kernels and
-// their loop overhead. The buffers are faulted in before the first sample.
+// Buffers and workers are prepared outside the timed samples.
 namespace sweep {
 constexpr Word lineBytes = 64;
 constexpr Word stride = lineBytes / sizeof(Word);
 
-Word median(Word a, Word b, Word c) {
-    if (a > b) { Word t = a; a = b; b = t; }
-    if (b > c) b = c;
-    return a > b ? a : b;
-}
-
-Word summarize(const Word (&ticks)[3], unsigned bit, unsigned& noise) {
-    Word lo = ticks[0], hi = ticks[0];
-    for (Word value : ticks) {
-        if (value > hi) hi = value;
-        if (value < lo) lo = value;
+constexpr unsigned repeats = 5;
+Word summarize(Word (&ticks)[repeats], unsigned bit, unsigned& noise) {
+    for (unsigned i = 1; i < repeats; ++i) {
+        for (unsigned j = i; j && ticks[j] < ticks[j-1]; --j) {
+            Word t = ticks[j];
+            ticks[j] = ticks[j-1];
+            ticks[j-1] = t;
+        }
     }
-    Word middle = median(ticks[0], ticks[1], ticks[2]);
-    if (hi - lo > middle / 5) noise |= bit;
+    Word middle = ticks[repeats / 2];
+    if (ticks[repeats-1] - ticks[0] > middle / 5) noise |= bit;
     return middle;
 }
 
@@ -48,10 +44,9 @@ bool checkCycle(Word* data, Word lines) {
 
 bool selfTest(Word* buffer) {
     unsigned noise = 0;
-    return summarize({100, 110, 90}, 1, noise) == 100 && !noise &&
-        summarize({111, 90, 100}, 2, noise) == 100 && noise == 2 &&
-        median(2, 1, 3) == 2 && median(3, 2, 1) == 2 && median(1, 1, 2) == 1
-        && checkCycle(buffer, 64) && checkCycle(buffer, 1024);
+    Word stable[] = {100, 110, 90, 101, 99}, noisy[] = {111, 90, 100, 100, 95};
+    return summarize(stable, 1, noise) == 100 && !noise &&
+        summarize(noisy, 2, noise) == 100 && noise == 2 && checkCycle(buffer, 64) && checkCycle(buffer, 1024);
 }
 
 Word now() {
@@ -79,14 +74,49 @@ __attribute__((noinline)) void stream(Word* data, Word* other, Word bytes, Word 
     _mm_mfence();
 }
 
+// Published via the start events and unchanged until all done events fire.
+unsigned workers;
+Word *target, rounds;
+Kernel operation;
+bool extended;
+
+DWORD WINAPI bandwidth(void* context) {
+    auto& j = *static_cast<Job*>(context);
+    while (WaitForSingleObject(j.start, INFINITE) == WAIT_OBJECT_0 && !j.quit) {
+        Word bytes = (j.end - j.begin) * sizeof(Word);
+        auto src = j.data + j.begin;
+        auto dst = target + j.begin;
+        switch (operation) {
+            case Read: stream<Read>(src, dst, bytes, rounds); break;
+            case Write: stream<Write>(src, dst, bytes, rounds); break;
+            case Copy: stream<Copy>(src, dst, bytes, rounds); break;
+        }
+        SetEvent(j.done);
+    }
+    return 0;
+}
+
+template<Kernel op>
+bool dispatch(Word* src, Word* dst, Word bytes, Word iterations) {
+    if (workers == 1) {
+        stream<op>(src, dst, bytes, iterations);
+        return true;
+    }
+    operation = op;
+    rounds = iterations;
+    for (unsigned i = 0; i < workers; ++i)
+        if (!SetEvent(jobs[i].start)) return false;
+    return WaitForMultipleObjects(workers, ready, TRUE, INFINITE) == WAIT_OBJECT_0;
+}
+
 template<Kernel op>
 Word measure(Word* src, Word* dst, Word bytes, Word iterations, bool pipe, unsigned& noise) {
-    stream<op>(src, dst, bytes, 1);
-    Word ticks[3];
+    if (!dispatch<op>(src, dst, bytes, 1)) return 0;
+    Word ticks[repeats];
     for (auto& sample : ticks) {
         if (cancelled(pipe)) return 0;
         Word start = now();
-        stream<op>(src, dst, bytes, iterations);
+        if (!dispatch<op>(src, dst, bytes, iterations)) return 0;
         sample = now() - start;
     }
     return summarize(ticks, 2u << op, noise);
@@ -94,11 +124,16 @@ Word measure(Word* src, Word* dst, Word bytes, Word iterations, bool pipe, unsig
 
 Status point(Word* src, Word* dst, Word bytes, bool pipe) {
     Word lines = bytes / lineBytes;
-    Word hops = lines < 262144 ? 262144 : lines;
+    Word minimum = extended ? 524288 : 262144;
+    Word hops = lines < minimum ? minimum : lines;
+    for (unsigned i = 0; i < workers; ++i) {
+        jobs[i].begin = lines * i / workers * stride;
+        jobs[i].end = lines * (i + 1) / workers * stride;
+    }
     link(src, lines);
-    Word latency[3];
-    // Warm up once, then time three full multiples of the cycle length.
-    for (unsigned run = 0; run < 4; ++run) {
+    Word latency[repeats];
+    // Warm up once, then time full multiples of the cycle length.
+    for (unsigned run = 0; run <= repeats; ++run) {
         if (cancelled(pipe)) return Stopped;
         if (lowMemory()) return Pressure;
         Word index = 0;
@@ -113,14 +148,18 @@ Status point(Word* src, Word* dst, Word bytes, bool pipe) {
         if (index != 0 || !elapsed) return Fault;
         if (run) latency[run - 1] = elapsed;
     }
-    Word iterations = bytes < 32 * MiB ? 32 * MiB / bytes : 1;
+    // Amortize event wake-up costs for short cache-resident streams.
+    Word volume = (extended ? (workers > 1 && bytes <= MiB ? 256 : 64) : 32) * MiB;
+    Word iterations = bytes < volume ? volume / bytes : 1;
     unsigned noise = 0;
     Word delay = summarize(latency, 1, noise);
     Word read = measure<Read>(src, dst, bytes, iterations, pipe, noise);
     if (cancelled(pipe)) return Stopped;
+    if (!read) return Fault;
     if (lowMemory()) return Pressure;
     Word write = measure<Write>(src, dst, bytes, iterations, pipe, noise);
     if (cancelled(pipe)) return Stopped;
+    if (!write) return Fault;
     if (lowMemory()) return Pressure;
     for (Word i = 0; i < bytes / sizeof(Word); ++i)
         if (dst[i] != 0x5a5a5a5a5a5a5a5aull) return Fault;
@@ -152,20 +191,32 @@ void cacheSizes(DWORD_PTR cpu, DWORD* sizes) {
     VirtualFree(info, 0, MEM_RELEASE);
 }
 
-Status run(Word* data, Word bytes, bool pipe) {
+Status run(Word* data, Word bytes, bool pipe, unsigned count, bool metadata) {
+    extended = metadata;
+    workers = count;
+    target = data + bytes / sizeof(Word);
+    if (count > 1 && !openTeam(data, bytes / sizeof(Word), count, bandwidth)) return Fault;
     DWORD_PTR allowed, system;
     DWORD caches[3] = {};
     DWORD_PTR cpu = 0;
     if (GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system) && allowed) {
-        DWORD_PTR bit = DWORD_PTR(1) << GetCurrentProcessorNumber();
-        if (!(allowed & bit)) bit = allowed & (~allowed + 1);
+        DWORD_PTR bit = allowed & (~allowed + 1);
+        DWORD_PTR remaining = allowed;
+        for (unsigned i = 0; count > 1 && i < count; ++i) {
+            DWORD_PTR next = remaining & (~remaining + 1);
+            if (!next || !SetThreadAffinityMask(jobs[i].thread, next)) return Fault;
+            remaining ^= next;
+        }
         if (SetThreadAffinityMask(GetCurrentThread(), bit)) cpu = bit;
     }
     if (cpu) cacheSizes(cpu, caches);
     LARGE_INTEGER freq;
     if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) return Fault;
-    if (!Line().add("sweep").number(freq.QuadPart).number(cpu != 0)
-        .number(caches[0]).number(caches[1]).number(caches[2]).send()) return Stopped;
+    Line header;
+    header.add("sweep").number(freq.QuadPart).number(cpu != 0)
+        .number(caches[0]).number(caches[1]).number(caches[2]);
+    if (extended) header.number(count).number(repeats);
+    if (!header.send()) return Stopped;
     Word* dst = data + bytes / sizeof(Word);
     for (Word i = 0; i < bytes / sizeof(Word); ++i) {
         if (!(i % 131072)) {
