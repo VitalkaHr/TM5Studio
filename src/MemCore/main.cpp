@@ -9,15 +9,17 @@ namespace {
 using Word = unsigned long long;
 constexpr Word MiB = 1ull << 20;
 enum Status { Passed, Mismatch, Stopped, Fault, Invalid, Pressure };
+// Events publish job state. These independent stop flags only need atomic
+// reads; polling must not write to a cache line shared by all workers.
 LONG interrupted;
 BOOL WINAPI interrupt(DWORD signal) {
     if (signal != CTRL_C_EVENT && signal != CTRL_BREAK_EVENT) return FALSE;
-    InterlockedExchange(&interrupted, 1);
+    __atomic_store_n(&interrupted, 1, __ATOMIC_RELAXED);
     return TRUE;
 }
 
 bool cancelled(bool pipe) {
-    if (InterlockedCompareExchange(&interrupted, 0, 0)) return true;
+    if (__atomic_load_n(&interrupted, __ATOMIC_RELAXED)) return true;
     DWORD bytes = 0;
     return pipe && (!PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), nullptr, 0,
                                   nullptr, &bytes, nullptr) || bytes != 0);
@@ -111,7 +113,7 @@ bool avxAvailable() {
 
 void mismatch(Job& j, Word i, Word actual, Word expected) {
     j.failure = {j.pass, j.kind, i * sizeof(Word), expected, actual, 0, j.phase};
-    InterlockedExchange(&failed, 1);
+    __atomic_store_n(&failed, 1, __ATOMIC_RELAXED);
 }
 
 // Aligned blocks. Only the two alternating patterns repeat every two words.
@@ -171,9 +173,24 @@ Word expectedAt(Word index, unsigned pass, unsigned kind, unsigned phase) {
     return pattern(phase == 2 ? (index ^ blockWords) : index, pass, 2);
 }
 
+// Resolve the algorithm once per chunk, outside the per-word loops.
+template<unsigned kind>
+void scalarBlock(Job& j, Word begin, Word end) {
+    if (!j.read) {
+        for (Word i = begin; i < end; ++i) j.data[i] = pattern(i, j.pass, kind);
+        return;
+    }
+    for (Word i = begin; i < end; ++i) {
+        Word expected = pattern(i, j.pass, kind);
+        Word actual = j.data[i];
+        if (actual != expected) return mismatch(j, i, actual, expected);
+    }
+}
+
+template<unsigned kind>
 void specialBlock(Job& j, Word begin, Word end, bool reverse) {
     volatile Word* data = j.data;
-    if (j.kind == blockMove && j.phase == 1) {
+    if (kind == blockMove && j.phase == 1) {
         for (Word i = begin; i < end; i += pairWords) {
             for (Word k = 0; k < blockWords; ++k) j.scratch[k] = data[i + k];
             for (Word k = 0; k < blockWords; ++k) data[i + k] = data[i + blockWords + k];
@@ -181,10 +198,10 @@ void specialBlock(Job& j, Word begin, Word end, bool reverse) {
         }
         return;
     }
-    const bool invert = j.phase > 0 && j.phase + 1 < phases[j.kind];
+    const bool invert = j.phase > 0 && j.phase + 1 < phases[kind];
     for (Word n = 0; n < end - begin; ++n) {
         Word i = reverse ? end - 1 - n : begin + n;
-        Word expected = expectedAt(i, j.pass, j.kind, j.phase);
+        Word expected = expectedAt(i, j.pass, kind, j.phase);
         if (!j.phase) { data[i] = expected; continue; }
         Word actual = data[i];
         if (actual != expected) return mismatch(j, i, actual, expected);
@@ -199,24 +216,23 @@ DWORD WINAPI work(void* context) {
         static_assert(chunk % pairWords == 0);
         const bool reverse = descending(j.kind, j.phase);
         for (Word offset = 0; offset < j.end - j.begin; offset += chunk) {
-            if (InterlockedCompareExchange(&failed, 0, 0) || cancelled(false)) break;
+            if (__atomic_load_n(&failed, __ATOMIC_RELAXED) || cancelled(false)) break;
             Word remaining = j.end - j.begin - offset;
             Word length = remaining < chunk ? remaining : chunk;
             Word i = reverse ? j.end - offset - length : j.begin + offset;
             Word end = i + length;
-            if (j.kind >= march) specialBlock(j, i, end, reverse);
-            else if (j.kind < 2) {
-                if (j.avx) avxBlock(j, i, end);
-                else sseBlock(j, i, end);
-            } else {
-                for (Word k = i; k < end; ++k) {
-                    Word expected = pattern(k, j.pass, j.kind);
-                    if (!j.read) j.data[k] = expected;
-                    else {
-                        Word actual = j.data[k];
-                        if (actual != expected) { mismatch(j, k, actual, expected); break; }
-                    }
-                }
+            switch (j.kind) {
+                case 0: case 1:
+                    if (j.avx) avxBlock(j, i, end);
+                    else sseBlock(j, i, end);
+                    break;
+                case 2: scalarBlock<2>(j, i, end); break;
+                case 3: scalarBlock<3>(j, i, end); break;
+                case 4: scalarBlock<4>(j, i, end); break;
+                case 5: scalarBlock<5>(j, i, end); break;
+                case march: specialBlock<march>(j, i, end, reverse); break;
+                case moving: specialBlock<moving>(j, i, end, reverse); break;
+                case blockMove: specialBlock<blockMove>(j, i, end, reverse); break;
             }
         }
         SetEvent(j.done);
@@ -289,7 +305,8 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
     ULONGLONG checkAt = GetTickCount64() + 250;
     bool pressure = false;
     unsigned step = 0;
-    InterlockedExchange(&failed, 0);
+    Word totalTicks = 0, writeTicks = 0;
+    __atomic_store_n(&failed, 0, __ATOMIC_RELAXED);
     for (unsigned pass = 1; pass <= passes; ++pass)
     for (unsigned kind = 0; kind < kinds; ++kind)
     for (unsigned phase = 0; phase < phases[kind]; ++phase) {
@@ -319,7 +336,7 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
                 pressure |= lowMemory();
                 checkAt = GetTickCount64() + 250;
             }
-            if (pressure || cancelled(pipe)) InterlockedExchange(&interrupted, 1);
+            if (pressure || cancelled(pipe)) __atomic_store_n(&interrupted, 1, __ATOMIC_RELAXED);
         }
         QueryPerformanceCounter(&finish);
         if (wait != WAIT_OBJECT_0) return Fault;
@@ -331,15 +348,21 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
             !checkState(jobs[0].data, jobs[count-1].end, pass, kind, phase)) return Fault;
         // Mixed read-modify-write phases cannot be attributed to either rate.
         const bool finalRead = phase + 1 == phases[kind];
+        Word elapsed = finish.QuadPart - start.QuadPart;
+        if (!phase) writeTicks = totalTicks = elapsed;
+        else totalTicks += elapsed;
         if (!phase || finalRead) {
             unsigned channel = finalRead ? 1 : 0;
-            ticks[channel] += finish.QuadPart - start.QuadPart;
+            ticks[channel] += elapsed;
             volume[channel] += jobs[count-1].end * sizeof(Word) / MiB;
         }
         if (!demo) {
             ++step;
             if (!Line().add("progress").number(step * 100 / (passes * stepsPerPass))
                 .number(pass).number(kind).number(phase).send()) return Stopped;
+            if (finalRead && !Line().add("metric").number(pass).number(kind)
+                .number(totalTicks).number(writeTicks).number(elapsed).number(freq.QuadPart).send())
+                return Stopped;
             if (finalRead && ticks[0] && ticks[1])
                 Line().add("speed").number(volume[0] * freq.QuadPart / ticks[0])
                     .number(volume[1] * freq.QuadPart / ticks[1]).send();

@@ -28,6 +28,16 @@ if ($Smoke) {
             throw "Unexpected session for $threads threads"
         }
         $steps = @($lines -like 'progress *')
+        $metrics = @($lines -like 'metric *')
+        if ($metrics.Count -ne 18) { throw 'Incomplete metrics' }
+        for ($m=0; $m -lt $metrics.Count; $m++) {
+            $v = $metrics[$m].Split(' ')
+            if ($v.Count -ne 7 -or [int]$v[1] -ne (1+[math]::Floor($m/9)) -or
+                [int]$v[2] -ne ($m%9) -or [long]$v[4] -le 0 -or [long]$v[5] -le 0 -or
+                [long]$v[6] -le 0 -or [long]$v[3] -lt ([long]$v[4]+[long]$v[5])) {
+                throw 'Invalid algorithm timing'
+            }
+        }
         $counts = @(2,2,2,2,2,2,6,4,3)
         if ($steps.Count -ne 50) { throw 'Incomplete session' }
         $i = 0

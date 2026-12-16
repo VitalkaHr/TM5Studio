@@ -7,7 +7,7 @@
  <Border Padding="24,20">
  <StackPanel>
   <DockPanel>
-   <TextBlock Text="ALPHA 4" DockPanel.Dock="Right" Foreground="#FFD18B" VerticalAlignment="Center"/>
+   <TextBlock Text="ALPHA 5" DockPanel.Dock="Right" Foreground="#FFD18B" VerticalAlignment="Center"/>
    <TextBlock Text="MemCore Engine" FontSize="23" FontWeight="SemiBold"/>
   </DockPanel>
   <TextBlock Text="Проверка выделенного буфера в Windows. Остальная память не проверяется." TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,16"/>
@@ -45,7 +45,9 @@
   <DockPanel>
   <Button DockPanel.Dock="Right" x:Name="RunButton" Content="Запустить" Click="Toggle" HorizontalAlignment="Right"
     Background="#67E1BF" Foreground="#102A28" FontWeight="SemiBold" Width="124" Height="36"/>
-  <TextBlock Text="Авто оставляет 25 % доступной памяти, минимум 512 МиБ." Foreground="#B8C6D9" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
+  <Button DockPanel.Dock="Right" x:Name="BenchmarkButton" Content="Бенчмарк" Click="Toggle" Margin="0,0,8,0"
+    ToolTip="64 МиБ · 3 повтора на режим · подбор потоков для этого окна" Width="106" Height="36"/>
+  <TextBlock x:Name="Hint" Foreground="#B8C6D9" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
   </DockPanel>
   <UniformGrid Columns="2" Margin="0,14,0,0">
    <StackPanel Margin="0,0,8,0">
@@ -63,7 +65,11 @@
    <TextBlock Text="История MemCore" FontWeight="SemiBold" DockPanel.Dock="Left"/>
    <TextBlock x:Name="Notice" Foreground="#FFD18B" HorizontalAlignment="Right" TextWrapping="Wrap"/>
   </DockPanel>
-  <ComboBox x:Name="History" DisplayMemberPath="Summary" VerticalContentAlignment="Center" Height="30"/>
+  <DockPanel>
+   <Button DockPanel.Dock="Right" x:Name="CompareButton" Content="Метрики" Margin="8,0,0,0" Width="96" Click="Compare"
+     ToolTip="Показатели по алгоритмам и сравнение с предыдущими запусками"/>
+   <ComboBox x:Name="History" DisplayMemberPath="Summary" VerticalContentAlignment="Center" Height="30"/>
+  </DockPanel>
   <TextBox x:Name="HistoryDetails" Text="{Binding SelectedItem.Description, ElementName=History, Mode=OneWay}" IsReadOnly="True"
     Background="#161F2D" Foreground="#C3CFE0" BorderThickness="0" Height="104" Padding="8"
     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0"/>

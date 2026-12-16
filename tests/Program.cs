@@ -164,6 +164,12 @@ partial class Tests
         }
         CheckCrashReports();
         CheckMemCorePlan();
+        if (args.Contains("--benchmark-smoke"))
+        {
+            CheckBenchmarkWindow();
+            return;
+        }
+        CheckBenchmark();
         CheckPlans();
         CheckProfiles();
         if (args.Contains("--overview-preview"))

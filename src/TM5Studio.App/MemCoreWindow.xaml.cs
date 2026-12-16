@@ -33,7 +33,8 @@ public partial class MemCoreWindow : Window
         Memory.SelectedIndex = 2;
         Passes.ItemsSource = Enumerable.Range(1, 20);
         Passes.SelectedIndex = 0;
-        Threads.ItemsSource = Enumerable.Range(1, 16);
+        Threads.ItemsSource = Enumerable.Range(1, 16).Cast<object>().Append("Авто").ToArray();
+        Threads.SelectionChanged += (_, _) => UpdateHint();
         Threads.SelectedIndex = Math.Clamp(Environment.ProcessorCount, 1, 4) - 1;
         Preset.ItemsSource = new[] { "Quick", "Standard", "Extreme", "Вручную" };
         Preset.SelectionChanged += (_, _) => ChoosePreset();
@@ -42,7 +43,7 @@ public partial class MemCoreWindow : Window
             box.SelectionChanged += (_, _) => { if (!applying) Preset.SelectedIndex = 3; };
         Closing += (_, e) =>
         {
-            if (worker == null) return;
+            if (!busy) return;
             e.Cancel = closeAfterStop = true;
             Stop();
         };
@@ -91,6 +92,7 @@ public partial class MemCoreWindow : Window
     {
         if (clock.IsRunning) return;
         var item = History.SelectedItem as MemCoreEntry;
+        CompareButton.IsEnabled = !busy && item?.Performance?.Valid == true;
         RatesChart.ToolTip = HeatChart.ToolTip = item?.Summary;
         ShowPlots(item?.Rates ?? [], item?.Heat ?? [], item?.ElapsedMs ?? 0);
     }
@@ -137,6 +139,7 @@ public partial class MemCoreWindow : Window
 
     void Stop()
     {
+        stopRequested = true;
         RunButton.IsEnabled = false;
         Stage.Text = "Остановка…";
         // EOF also reaches the worker if Studio exits unexpectedly.
@@ -157,9 +160,20 @@ public partial class MemCoreWindow : Window
             _ => ("Сбой движка", $"Нет подтверждённого результата. Код выхода {code}.")
         };
 
+    bool busy;
+    bool stopRequested;
+    int? recommended;
+
+    void UpdateHint()
+    {
+        Hint.Text = Threads.SelectedItem is string
+            ? recommended is int n ? $"Автоподбор · {n} пот. по бенчмарку" : "Перед тестом пройдёт бенчмарк на 64 МиБ."
+            : "Режим «Авто» оставляет 25 % памяти, минимум 512 МиБ.";
+    }
+
     async void Toggle(object sender, RoutedEventArgs e)
     {
-        if (worker != null) { Stop(); return; }
+        if (busy) { Stop(); return; }
         var exe = Path.Combine(AppContext.BaseDirectory, "MemCore.exe");
         if (!File.Exists(exe))
         {
@@ -167,13 +181,94 @@ public partial class MemCoreWindow : Window
             Details.Text = "В папке Studio не найден MemCore.exe. Проверьте комплектность сборки.";
             return;
         }
-        var passes = (int)Passes.SelectedItem;
-        var requested = Memory.SelectedItem is int size ? size.ToString() : "auto";
-        var threads = (int)Threads.SelectedItem;
+        bool benchmark = sender == BenchmarkButton;
+        bool automatic = Threads.SelectedItem is string;
+        busy = true;
+        stopRequested = false;
+        Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = CompareButton.IsEnabled = false;
+        RunButton.Content = "Остановить";
+        try
+        {
+            if (benchmark || (automatic && recommended == null))
+            {
+                var result = await Benchmark(exe);
+                RefreshHistory(result);
+                if (result.Performance == null || stopRequested) return;
+                recommended = result.Performance.Threads;
+                if (benchmark)
+                {
+                    Threads.SelectedItem = "Авто";
+                    UpdateHint();
+                    return;
+                }
+            }
+            if (stopRequested) return;
+            var passes = (int)Passes.SelectedItem;
+            var requested = Memory.SelectedItem is int size ? size.ToString() : "auto";
+            int threads = automatic ? recommended!.Value : (int)Threads.SelectedItem;
+            RefreshHistory(await RunOnce(exe, requested, passes, threads, Preset.Text, 0, 1));
+        }
+        finally
+        {
+            busy = false;
+            Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = true;
+            RunButton.Content = "Запустить";
+            UpdateHint();
+            SelectedHistory();
+            if (closeAfterStop) Close();
+        }
+    }
+
+    async Task<MemCoreEntry> Benchmark(string exe)
+    {
+        var started = DateTimeOffset.Now;
+        var elapsed = Stopwatch.StartNew();
+        var schedule = MemCoreBenchmark.Schedule(Environment.ProcessorCount);
+        var results = new List<MemCorePerformance>();
+        var graph = new List<RatePoint>();
+        var heat = new List<HeatPoint>();
+        MemCoreEntry? last = null;
+        for (int i = 0; i < schedule.Length; i++)
+        {
+            var offset = elapsed.ElapsedMilliseconds;
+            last = await RunOnce(exe, MemCoreBenchmark.Size.ToString(), 1, schedule[i], "Бенчмарк", i, schedule.Length);
+            heat.AddRange(temperatures.Select(t => t with { Ms = t.Ms + offset }));
+            if (last.Performance == null || stopRequested)
+            {
+                if (stopRequested && last.Performance != null)
+                {
+                    Stage.Text = "Остановлено";
+                    Details.Text = "Серия измерений прервана.";
+                }
+                return last with { Started = started, ElapsedMs = elapsed.ElapsedMilliseconds,
+                    Title = Stage.Text, Detail = Details.Text, Performance = null, Rates = graph.ToArray(), Heat = heat.ToArray() };
+            }
+            results.Add(last.Performance);
+            var team = last.Performance.Summary;
+            graph.Add(new(elapsed.ElapsedMilliseconds, (ulong)team.Write, (ulong)team.Verify));
+        }
+        var choice = MemCoreBenchmark.Select(results);
+        var best = choice.Summary;
+        Configuration.Text = $"{choice.MiB} МиБ · {choice.Threads} пот. · {choice.Simd}";
+        Speed.Text = $"Запись {best.Write:F0} МиБ/с   ·   Сверка {best.Verify:F0} МиБ/с";
+        Details.Text = $"Рекомендация — {choice.Threads} пот. · {choice.Total:F1} мс за проход. Результаты всех режимов доступны в «Метрики».";
+        return last! with { Started = started, ElapsedMs = elapsed.ElapsedMilliseconds,
+            Detail = Details.Text, Configuration = Configuration.Text, Speed = Speed.Text,
+            Performance = choice, Rates = graph.ToArray(), Heat = heat.ToArray() };
+    }
+
+    async Task<MemCoreEntry> RunOnce(string exe, string requested, int passes, int threads,
+        string profile, int index, int runs)
+    {
+        var metrics = new MemCoreMetrics(passes);
+        MemCorePerformance? performance = null;
+        int measuredSize = 0;
+        string simd = "";
+        string Label(int pass) => runs == 1 ? $"Проход {pass} из {passes}" : $"Бенчмарк · {index + 1} из {runs}";
         var started = DateTimeOffset.Now;
         rates.Clear();
         temperatures.Clear();
-        History.IsEnabled = false;
+
         RatesChart.ToolTip = HeatChart.ToolTip = "Текущий запуск";
         clock.Restart();
         ShowPlots(rates, temperatures, 0);
@@ -187,12 +282,11 @@ public partial class MemCoreWindow : Window
             CreateNoWindow = true, UseShellExecute = false,
             RedirectStandardInput = true, RedirectStandardOutput = true
         };
-        Options.IsEnabled = false;
-        Bar.Value = 0;
-        Percent.Text = "0 %";
+        Bar.Value = index * 100 / runs;
+        Percent.Text = $"{Bar.Value} %";
         Stage.Text = "Запуск…";
         Details.Text = "";
-        Configuration.Text = $"{Memory.SelectedItem} · {threads} пот.";
+        Configuration.Text = $"{requested} · {threads} пот.";
         Speed.Text = "Запись —   ·   Сверка —";
         try
         {
@@ -209,11 +303,15 @@ public partial class MemCoreWindow : Window
                     && int.TryParse(memory, out int mib) && mib > 0
                     && (requested == "auto" || requested == memory) && team == threads.ToString())
                 {
+                    if (configured) invalid = true;
                     configured = true;
+                    measuredSize = mib;
+                    simd = fields[1];
                     Configuration.Text = $"{memory} МиБ · {team} пот. · {fields[1]}";
-                    if (RunButton.IsEnabled) Stage.Text = $"Проход 1 из {passes}";
+                    if (RunButton.IsEnabled) Stage.Text = Label(1);
                     Details.Text = progress.Description;
                 }
+                if (fields[0] == "metric") metrics.Add(fields);
                 if (fields is ["speed", var write, var read] && ulong.TryParse(write, out var written)
                     && ulong.TryParse(read, out var verified))
                 {
@@ -230,15 +328,20 @@ public partial class MemCoreWindow : Window
                         invalid = true;
                         continue;
                     }
-                    Bar.Value = p;
-                    Percent.Text = $"{p} %";
-                    if (RunButton.IsEnabled) Stage.Text = $"Проход {progress.CurrentPass} из {passes}";
+                    Bar.Value = (index * 100 + p) / runs;
+                    Percent.Text = $"{Bar.Value} %";
+                    if (RunButton.IsEnabled) Stage.Text = Label(progress.CurrentPass);
                     Details.Text = progress.Description;
                 }
             }
             await worker.WaitForExitAsync();
-            bool complete = progress.Complete && !invalid;
+            var measured = metrics.Finish(measuredSize, threads, simd);
+            bool complete = progress.Complete && !invalid && measured != null &&
+                rates.Count == passes * MemCoreProgress.Plan.Length;
+            if (complete && worker.ExitCode == 0 && last == "passed") performance = measured;
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
+            if (!complete && worker.ExitCode == 0 && last == "passed")
+                Details.Text = "Получены не все этапы или замеры. Проверьте, что Studio и MemCore из одной сборки.";
             if (worker.ExitCode is < 0 or > 3 || last == "fault" ||
                 (worker.ExitCode == 0 && (!complete || last != "passed")))
                 CrashLog.Write("MemCore / unexpected exit or incomplete session", null, worker.ExitCode);
@@ -253,15 +356,17 @@ public partial class MemCoreWindow : Window
         {
             clock.Stop();
             if (sensors != null) sensors.Changed -= RecordCpu;
-            History.IsEnabled = true;
             worker?.Dispose();
-            RefreshHistory(new(started, clock.ElapsedMilliseconds, requested, passes,
-                Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text,
-                Preset.Text, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length));
             worker = null;
-            Options.IsEnabled = RunButton.IsEnabled = true;
-            RunButton.Content = "Запустить";
-            if (closeAfterStop) Close();
         }
+        return new(started, clock.ElapsedMilliseconds, requested, passes,
+            Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text,
+            profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance);
+    }
+
+    void Compare(object sender, RoutedEventArgs e)
+    {
+        if (History.SelectedItem is MemCoreEntry { Performance.Valid: true } item)
+            new PerformanceWindow(item, History.Items.Cast<MemCoreEntry>()) { Owner = this }.ShowDialog();
     }
 }

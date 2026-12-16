@@ -1,0 +1,35 @@
+<Window x:Class="Studio.PerformanceWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Метрики MemCore" Width="780" Height="745" WindowStartupLocation="CenterOwner"
+ Background="#0C1119" Foreground="#F1F5FC" FontFamily="Segoe UI" FontSize="14">
+ <Window.Resources>
+  <Style TargetType="TextBlock">
+   <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+ </Window.Resources>
+ <Border Padding="22,16">
+  <StackPanel>
+   <TextBlock FontWeight="SemiBold" FontSize="22" Text="Метрики MemCore"/>
+   <TextBlock x:Name="Caption" Foreground="#B8C6D9" Margin="0,5,0,12"/>
+   <Border Background="#161F2D" CornerRadius="10" Padding="12">
+    <StackPanel>
+     <TextBlock Text="Время прохода" Foreground="#A1B3CE"/>
+     <TextBlock x:Name="Total" FontWeight="SemiBold" Foreground="#67E1BF" FontSize="19"/>
+     <TextBlock x:Name="TeamDetails" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
+    </StackPanel>
+   </Border>
+   <TextBlock Text="Сравнить с предыдущим запуском того же объёма и режима" Margin="0,12,0,5"/>
+   <ComboBox x:Name="Baseline" Height="30" VerticalContentAlignment="Center" DisplayMemberPath="Summary"/>
+   <TextBlock x:Name="Difference" Foreground="#B8C6D9" Margin="0,6,0,12"/>
+   <Grid x:Name="Rows">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="*"/><ColumnDefinition Width="92"/><ColumnDefinition Width="112"/>
+     <ColumnDefinition Width="112"/><ColumnDefinition Width="100"/>
+    </Grid.ColumnDefinitions>
+   </Grid>
+   <TextBlock Text="Скорости в МиБ/с учитывают чистую запись и сверку. Время в мс включает все операции. Отрицательная разница означает более быстрый проход."
+    TextWrapping="Wrap" Foreground="#A1B3CE" Margin="0,10,0,0" FontSize="13"/>
+  </StackPanel>
+ </Border>
+</Window>
