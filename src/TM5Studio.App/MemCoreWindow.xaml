@@ -10,7 +10,7 @@
    <Button x:Name="SweepButton" DockPanel.Dock="Right" Width="158" Height="32" Content="Кэш и память" Click="OpenSweep" Foreground="#102A28" Background="#94D6FF"/>
    <Button x:Name="DiagnosticButton" DockPanel.Dock="Right" Width="145" Margin="0,0,8,0" Height="32" Content="Самодиагностика" Click="OpenDiagnostic"
      ToolTip="Проверка обнаружения искусственных ошибок в отдельном буфере 64 КиБ"/>
-   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α10</Run></TextBlock>
+   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α11</Run></TextBlock>
   </DockPanel>
   <TextBlock x:Name="Installed" TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,8"
     ToolTip="Оценка аппаратного резерва по разнице между установленной ОЗУ и памятью, видимой Windows. Эта область не тестируется."/>
@@ -45,8 +45,13 @@
     <ComboBox x:Name="Threads" Height="32" VerticalContentAlignment="Center"/>
    </StackPanel>
   </UniformGrid>
-  <CheckBox x:Name="Renew" Foreground="#94D6FF" Margin="0,12,0,0" Content="Новый буфер на каждый проход (от двух проходов)"
+  <WrapPanel Margin="0,10,0,0">
+  <CheckBox x:Name="Renew" Foreground="#94D6FF" Margin="0,2,22,2" Content="Новый буфер на каждый проход"
     ToolTip="Между проходами память освобождается. Windows может выдать те же физические страницы. В режиме «Авто» объём рассчитывается заново."/>
+  <CheckBox x:Name="Awe" Foreground="#94D6FF" Margin="0,2" Content="AWE · физические страницы" ToolTipService.ShowOnDisabled="True"
+    ToolTip="Для фиксированного объёма до 256 МиБ. MemCore временно включает имеющееся право блокировки страниц в своём процессе. Память блокируется до освобождения буфера."/>
+  </WrapPanel>
+  <TextBlock x:Name="CoverageLabel" Margin="0,5,0,0" FontSize="13" Foreground="#FFD18B" TextWrapping="Wrap"/>
   <Border Background="#161F2D" CornerRadius="10" Padding="16" Margin="0,10,0,12">
    <StackPanel>
     <DockPanel>

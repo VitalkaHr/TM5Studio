@@ -155,6 +155,8 @@ partial class Tests
         preview.Reserve.Text = "1 984 МиБ";
         preview.Capacity.Text = "Лимит теста сейчас 5 952 МиБ   ·   свободный лимит выделения 12 288 МиБ";
         preview.Renew.IsChecked = true;
+        preview.Memory.SelectedItem = 4;
+        preview.Awe.IsChecked = true;
         preview.UpdateLayout();
         Save(preview, "research/memcore/window-example.png");
         preview.Close();
@@ -214,6 +216,11 @@ partial class Tests
         if (args.Contains("--memcore-smoke"))
         {
             CheckMemCore();
+            return;
+        }
+        if (args is ["--awe-smoke"])
+        {
+            CheckAweWindow();
             return;
         }
         CheckSweepParser();

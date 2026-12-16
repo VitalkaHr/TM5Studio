@@ -4,6 +4,7 @@ partial class Tests
 {
     static void CheckMemCorePlan()
     {
+        CheckCoverage();
         Check(MemoryBudget.Calculate(new(8192, 4096, 2048)) == new MemoryBudget(4096, 4096, 512, 1536)
             && MemoryBudget.Calculate(new(8192, 4096, 8192)).Limit == 3072
             && MemoryBudget.Calculate(new(8192, 511, 4096)).Limit == 0, "memory reserve and commit limit");

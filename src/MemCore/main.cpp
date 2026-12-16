@@ -497,6 +497,7 @@ unsigned parse(const wchar_t* s, unsigned limit) {
 }
 
 #include "sweep.inl"
+#include "coverage.inl"
 
 int run(int argc, wchar_t** args) {
     bool diagnosticRun = argc == 2 && !lstrcmpW(args[1], L"--diagnose");
@@ -508,14 +509,15 @@ int run(int argc, wchar_t** args) {
     unsigned count = system.dwNumberOfProcessors > 4 ? 4 : system.dwNumberOfProcessors;
     unsigned mib = 0, passes = 0;
     bool automatic = false;
-    bool renew = length == 8 && !lstrcmpW(args[7], L"--renew");
-    bool report = renew || (length == 8 && !lstrcmpW(args[7], L"--report"));
+    bool awe = length == 8 && (!lstrcmpW(args[7], L"--awe") || !lstrcmpW(args[7], L"--awe-renew"));
+    bool renew = length == 8 && (!lstrcmpW(args[7], L"--renew") || !lstrcmpW(args[7], L"--awe-renew"));
+    bool report = awe || renew || (length == 8 && !lstrcmpW(args[7], L"--report"));
     if ((length == 5 || length == 7 || report) && !lstrcmpW(args[1], L"--mib") && !lstrcmpW(args[3], L"--passes")) {
         automatic = !lstrcmpW(args[2], L"auto");
         mib = parse(args[2], 2147483647);
         passes = parse(args[4], 20);
         if (length >= 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
-        if (renew && passes < 2) passes = 0;
+        if ((renew && passes < 2) || (awe && (automatic || mib > coverage::maxMiB))) passes = 0;
     }
     bool adaptive = length == 6 && !lstrcmpW(args[5], L"--adaptive");
     bool diagnostic = adaptive || (length == 6 && !lstrcmpW(args[5], L"--fixed"));
@@ -527,7 +529,8 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew]] | --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]]").send();
+        Line().add("MemCore --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
@@ -552,7 +555,17 @@ int run(int argc, wchar_t** args) {
     if (!demo && !measuring && !Line().add(avx ? "config AVX2" : "config SSE2").number(mib).number(count).send())
         return Stopped;
     Word size = demo ? 65536 : mib * MiB;
-    auto data = static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    coverage::Session physical{};
+    if (awe) {
+        if (!coverage::enableLock()) { Line().add("privilege").send(); return Fault; }
+        if (!physical.prepare(size, passes, renew, system.dwPageSize) ||
+            mib > availableMiB(reserved) || !physical.acquire()) {
+            physical.close();
+            Line().add("awe-allocation").send();
+            return Fault;
+        }
+    }
+    auto data = awe ? physical.window : static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     if (!data) { Line().add("allocation").send(); return Fault; }
     Result r;
     Word words = size / sizeof(Word);
@@ -564,16 +577,16 @@ int run(int argc, wchar_t** args) {
         else if (demo) {
             bool ok = budget(512 * MiB, 2048 * MiB) == 0 && budget(4096 * MiB, 513 * MiB) == 1
                 && budget(4096 * MiB, 2048 * MiB) == 1536 && budget(16384 * MiB, 32768 * MiB) == 12288
-                && pattern(0, 1, 5) != pattern(0, 2, 5) && sweep::selfTest(data) && selfTest(count, false, r)
+                && pattern(0, 1, 5) != pattern(0, 2, 5) && coverage::selfTest() && sweep::selfTest(data) && selfTest(count, false, r)
                 && (!avx || selfTest(count, true, r));
             interrupt(CTRL_C_EVENT);
             status = ok && scan(count, 1, false, false, r, true) == Stopped ? Passed : Fault;
         } else {
             for (unsigned pass = 1; pass <= passes; ++pass) {
-                if (pass > 1) {
+                if (renew && pass > 1) {
                     // scan returns Passed only after all done events. Workers are
                     // idle until the next partition has been published.
-                    if (!VirtualFree(data, 0, MEM_RELEASE)) { status = Fault; break; }
+                    if (!(awe ? physical.release() : VirtualFree(data, 0, MEM_RELEASE))) { status = Fault; break; }
                     data = nullptr;
                     if (!Line().add("released").number(pass-1).send() || cancelled(pipe)) {
                         status = Stopped; break;
@@ -583,20 +596,25 @@ int run(int argc, wchar_t** args) {
                     if (!mib || mib > available) { renewalFailed = true; status = Fault; break; }
                     if (cancelled(pipe)) { status = Stopped; break; }
                     size = mib * MiB;
-                    data = static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+                    data = awe ? (physical.acquire() ? physical.window : nullptr) :
+                        static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
                     if (!data) { renewalFailed = true; status = Fault; break; }
                     if (!partition(data, size / sizeof(Word), count)) { status = Fault; break; }
                 }
-                if (report && !Line().add("buffer").number(pass).number(mib).number(reserved).send()) {
+                if (report && (pass == 1 || renew) && !Line().add("buffer").number(pass).number(mib).number(reserved).send()) {
                     status = Stopped; break;
                 }
-                status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, renew ? pass : 0);
-                if (!renew || status != Passed) break;
+                status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, (renew || awe) ? pass : 0);
+                if (status != Passed) break;
+                if (awe && !physical.record(pass)) { status = Fault; break; }
+                if (!renew && !awe) break;
             }
         }
     }
     closeTeam(count);
-    if (data && !VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
+    if (awe) {
+        if (!physical.close()) status = Fault;
+    } else if (data && !VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
     if (diagnosticRun) Line().add(status == Passed ? "complete" : status == Mismatch ? "missed" : "fault").send();
     else if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
     else if (measuring && status == Passed) Line().add("done").send();

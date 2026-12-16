@@ -4,7 +4,7 @@ $out=Join-Path $PSScriptRoot 'src\MemCore\bin'
 New-Item -ItemType Directory -Force $out | Out-Null
 & g++ -std=c++20 -O2 -Wall -Wextra -Werror -fno-builtin -fno-exceptions -fno-rtti -fno-stack-protector -nostdlib -s `
     '-Wl,--entry,mainCRTStartup,--subsystem,console,--no-insert-timestamp' `
-    "$PSScriptRoot\src\MemCore\main.cpp" -o "$out\MemCore.exe" -lkernel32 -lshell32
+    "$PSScriptRoot\src\MemCore\main.cpp" -o "$out\MemCore.exe" -lkernel32 -lshell32 -ladvapi32
 if ($LASTEXITCODE) { throw 'MemCore build failed' }
 & "$out\MemCore.exe" --self-test
 if ($LASTEXITCODE) { throw 'MemCore self-test failed' }

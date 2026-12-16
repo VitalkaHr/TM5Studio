@@ -60,7 +60,7 @@ public partial class MemCoreWindow : Window
     internal MemCoreWindow(string folder, SensorMonitor? monitor = null)
     {
         InitializeComponent();
-        WindowFit.Attach(this, 465, 860, (w, _) => new Size(465, w < 580 ? 960 : 860));
+        WindowFit.Attach(this, 465, 890, (w, _) => new Size(465, w < 610 ? 1020 : 890));
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => UpdateMemory();
         Loaded += (_, _) => { UpdateMemory(); timer.Start(); };
@@ -71,8 +71,11 @@ public partial class MemCoreWindow : Window
         history = new(folder);
         sweepFolder = Path.Combine(folder, "Sweeps");
         RefreshHistory();
-        Memory.ItemsSource = new object[] { 1, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, "Авто" };
-        Memory.SelectedIndex = 2;
+        Memory.ItemsSource = new object[] { 1, 4, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, "Авто" };
+        Memory.SelectionChanged += (_, _) => UpdateAwe();
+        Awe.Checked += (_, _) => UpdateAwe();
+        Awe.Unchecked += (_, _) => UpdateAwe();
+        Memory.SelectedItem = 64;
         Passes.ItemsSource = Enumerable.Range(1, 20);
         Passes.SelectedIndex = 0;
         Renew.Checked += (_, _) =>
@@ -104,6 +107,16 @@ public partial class MemCoreWindow : Window
     readonly Stopwatch clock = new();
     readonly SensorMonitor? sensors;
     bool applying;
+
+    void UpdateAwe()
+    {
+        if (busy) return;
+        Awe.IsEnabled = Memory.SelectedItem is int size && size <= PhysicalCoverage.LimitMiB;
+        if (!Awe.IsEnabled) Awe.IsChecked = false;
+        CoverageLabel.Text = Awe.IsChecked == true
+            ? "AWE заблокирует буфер на время проверки. Нужно право блокировки страниц."
+            : "Для учёта уникальных страниц выберите до 256 МиБ и включите AWE.";
+    }
 
     void ChoosePreset()
     {
@@ -206,6 +219,8 @@ public partial class MemCoreWindow : Window
             (3, ["pressure"]) => ("Остановка из-за нехватки памяти", "Осталось менее 256 МиБ доступной памяти или лимита выделения, либо опрос недоступен."),
             (2, ["stopped"]) => ("Остановлено", "Проверка прервана до завершения."),
             (3, ["busy"]) => ("Запуск отменён", "Закройте другой тест TM5 или MemCore и повторите попытку."),
+            (3, ["privilege"]) => ("AWE недоступен", "Нет права блокировки страниц. Отключите AWE для обычного теста. Настройки Windows не менялись."),
+            (3, ["awe-allocation"]) => ("Не удалось выделить страницы AWE", "Уменьшите объём или отключите AWE для обычного теста."),
             (3, ["renewal"]) => ("Не удалось выделить новый буфер", "Предыдущий буфер освобождён. Проверьте запас памяти или уменьшите объём."),
             (3, ["memory" or "allocation"]) => ("Недостаточно памяти", "Уменьшите объём. Резерв при старте — 25 %, минимум 512 МиБ."),
             _ => ("Сбой движка", $"Нет подтверждённого результата. Код выхода {code}.")
@@ -235,6 +250,7 @@ public partial class MemCoreWindow : Window
         bool benchmark = sender == BenchmarkButton;
         bool automatic = Threads.SelectedItem is string;
         busy = true;
+        Awe.IsEnabled = false;
         stopRequested = false;
         Renew.IsEnabled = DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = CompareButton.IsEnabled = SweepButton.IsEnabled = false;
         RunButton.Content = "Остановить";
@@ -258,12 +274,15 @@ public partial class MemCoreWindow : Window
             var requested = Memory.SelectedItem is int size ? size.ToString() : "auto";
             int threads = automatic ? recommended!.Value : (int)Threads.SelectedItem;
             bool renew = Renew.IsChecked == true;
+            bool awe = Awe.IsChecked == true;
+            string profile = Preset.Text + (awe ? " · AWE" : "") + (renew ? " · новый буфер" : "");
             RefreshHistory(await RunOnce(exe, requested, passes, threads,
-                renew ? Preset.Text + " · новый буфер" : Preset.Text, 0, 1, renew));
+                profile, 0, 1, renew, awe));
         }
         finally
         {
             busy = false;
+            Awe.IsEnabled = Memory.SelectedItem is int sizeMiB && sizeMiB <= PhysicalCoverage.LimitMiB;
             Renew.IsEnabled = DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = SweepButton.IsEnabled = true;
             RunButton.Content = "Запустить";
             UpdateHint();
@@ -311,11 +330,13 @@ public partial class MemCoreWindow : Window
     }
 
     async Task<MemCoreEntry> RunOnce(string exe, string requested, int passes, int threads,
-        string profile, int index, int runs, bool renew = false)
+        string profile, int index, int runs, bool renew = false, bool awe = false)
     {
         var metrics = new MemCoreMetrics(passes);
         var buffers = new BufferSession(renew, passes, requested == "auto");
-        string mode = renew ? "--renew" : "--report";
+        var coverage = new CoverageSession(awe, renew, passes);
+        string mode = awe ? (renew ? "--awe-renew" : "--awe") : (renew ? "--renew" : "--report");
+        CoverageLabel.Text = awe ? "AWE · ожидание первого полного прохода…" : "Обычный буфер · физические страницы не отслеживаются.";
         MemCorePerformance? performance = null;
         int measuredSize = 0;
         string simd = "";
@@ -366,9 +387,16 @@ public partial class MemCoreWindow : Window
                     if (RunButton.IsEnabled) Stage.Text = Label(1);
                     Details.Text = progress.Description;
                 }
+                if (fields[0] == "coverage")
+                {
+                    if (!progress.AtBoundary || !coverage.Accept(fields, progress.CompletedPasses, buffers.Active))
+                        invalid = true;
+                    else CoverageLabel.Text = coverage.Result!.Summary;
+                    continue;
+                }
                 if (fields[0] is "buffer" or "released")
                 {
-                    if (!configured || !progress.AtBoundary || !buffers.Accept(fields, measuredSize, progress.CompletedPasses))
+                    if (!configured || !progress.AtBoundary || !coverage.Ready(progress.CompletedPasses) || !buffers.Accept(fields, measuredSize, progress.CompletedPasses))
                     {
                         invalid = true;
                         continue;
@@ -390,7 +418,7 @@ public partial class MemCoreWindow : Window
                 }
                 if (fields[0] == "progress")
                 {
-                    if (!configured || activeBuffer == null || fields.Length != 5 || !int.TryParse(fields[1], out int p)
+                    if (!configured || !coverage.Ready(progress.CompletedPasses) || activeBuffer == null || fields.Length != 5 || !int.TryParse(fields[1], out int p)
                         || !int.TryParse(fields[2], out int pass) || !int.TryParse(fields[3], out int k)
                         || !int.TryParse(fields[4], out int phase) || (renew && activeBuffer.Pass != pass) || !progress.Accept(pass, k, phase, p))
                     {
@@ -405,15 +433,15 @@ public partial class MemCoreWindow : Window
             }
             await worker.WaitForExitAsync();
             var measured = metrics.Finish(measuredSize, threads, simd);
-            bool complete = buffers.Complete && progress.Complete && !invalid && measured != null &&
+            bool complete = coverage.Complete && buffers.Complete && progress.Complete && !invalid && measured != null &&
                 rates.Count == passes * MemCoreProgress.Plan.Length;
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
             if (complete && worker.ExitCode == 0 && last == "passed")
             {
                 if (buffers.Allocations.All(b => b.MiB == measuredSize))
-                    performance = measured! with { Renewed = renew };
+                    performance = measured! with { Renewed = renew, Physical = awe };
                 else Details.Text += " Объём менялся, сравнение времени недоступно.";
-                if (renew) Details.Text += $" Выделений — {buffers.Allocations.Count}. Физические страницы могут повторяться.";
+                if (renew && !awe) Details.Text += $" Выделений — {buffers.Allocations.Count}. Физические страницы могут повторяться.";
             }
             if (!complete && worker.ExitCode == 0 && last == "passed")
                 Details.Text = "Получены не все этапы или замеры. Проверьте, что Studio и MemCore из одной сборки.";
@@ -436,9 +464,11 @@ public partial class MemCoreWindow : Window
             worker?.Dispose();
             worker = null;
         }
+        if (awe && performance == null) CoverageLabel.Text = "AWE · нет подтверждённого итога.";
         return new(started, clock.ElapsedMilliseconds, requested, passes,
             Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text,
-            profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance, runs == 1 ? buffers.Allocations.ToArray() : null);
+            profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance, runs == 1 ? buffers.Allocations.ToArray() : null,
+            performance != null ? coverage.Result : null);
     }
 
     void Compare(object sender, RoutedEventArgs e)

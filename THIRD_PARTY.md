@@ -1,6 +1,6 @@
 # Авторы и сторонние компоненты
 
-MemCore Engine разработан в проекте VitalkaHr/TM5Studio независимо от TestMem5. Исходный код находится в `src/MemCore`. Для сборки использованы [GCC 16.1.0 проекта GNU](https://gcc.gnu.org/), заголовки [MinGW-w64](https://www.mingw-w64.org/) и комплект [WinLibs от Brecht Sanders](https://winlibs.com/). Компилятор, его библиотеки времени выполнения и набор инструментов в поставку MemCore не входят. Программа использует системные библиотеки Windows Kernel32 и Shell32.
+MemCore Engine разработан в проекте VitalkaHr/TM5Studio независимо от TestMem5. Исходный код находится в `src/MemCore`. Для сборки использованы [GCC 16.1.0 проекта GNU](https://gcc.gnu.org/), заголовки [MinGW-w64](https://www.mingw-w64.org/) и комплект [WinLibs от Brecht Sanders](https://winlibs.com/). Компилятор, его библиотеки времени выполнения и набор инструментов в поставку MemCore не входят. Программа использует системные библиотеки Windows Kernel32, Shell32 и Advapi32. Последняя нужна для проверки и включения имеющейся привилегии процесса в режиме AWE. Эти DLL предоставляет Microsoft в составе Windows.
 
 TM5 Studio — независимый проект VitalkaHr. Указание авторства не заменяет лицензию. Файлы сторонних библиотек берутся из [релиза LibreHardwareMonitor 0.9.6](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/tag/v0.9.6) без изменений. Для каждой библиотеки под MPL ниже приведена ссылка на соответствующий исходный код. Условия лицензии находятся в [MPL 2.0](licenses/MPL-2.0.txt).
 
