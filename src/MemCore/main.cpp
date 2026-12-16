@@ -420,6 +420,8 @@ unsigned parse(const wchar_t* s, unsigned limit) {
     return n;
 }
 
+#include "sweep.inl"
+
 int run(int argc, wchar_t** args) {
     bool demo = argc == 2 && !lstrcmpW(args[1], L"--self-test");
     bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
@@ -435,8 +437,11 @@ int run(int argc, wchar_t** args) {
         passes = parse(args[4], 20);
         if (length == 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
     }
-    if (!demo && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --self-test | --help").send();
+    unsigned limit = length == 3 && !lstrcmpW(args[1], L"--sweep") ? parse(args[2], 256) : 0;
+    bool measuring = limit == 1 || limit == 8 || limit == 64 || limit == 256;
+    if (measuring) mib = limit * 2;
+    if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 | --self-test | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
@@ -459,7 +464,7 @@ int run(int argc, wchar_t** args) {
         }
     }
     bool avx = avxAvailable();
-    if (!demo && !Line().add(avx ? "config AVX2" : "config SSE2").number(mib).number(count).send())
+    if (!demo && !measuring && !Line().add(avx ? "config AVX2" : "config SSE2").number(mib).number(count).send())
         return Stopped;
     Word size = demo ? 65536 : mib * MiB;
     auto data = static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
@@ -467,19 +472,21 @@ int run(int argc, wchar_t** args) {
     Result r;
     Word words = size / sizeof(Word);
     Status status = Fault;
-    if (openTeam(data, words, count)) {
+    if (measuring) status = sweep::run(data, size / 2, pipe);
+    else if (openTeam(data, words, count)) {
         if (demo) {
             bool ok = budget(512 * MiB, 2048 * MiB) == 0 && budget(4096 * MiB, 513 * MiB) == 1
                 && budget(4096 * MiB, 2048 * MiB) == 1536 && budget(16384 * MiB, 32768 * MiB) == 12288
-                && pattern(0, 1, 5) != pattern(0, 2, 5) && selfTest(count, false, r)
+                && pattern(0, 1, 5) != pattern(0, 2, 5) && sweep::selfTest(data) && selfTest(count, false, r)
                 && (!avx || selfTest(count, true, r));
             interrupt(CTRL_C_EVENT);
             status = ok && scan(count, 1, false, false, r, true) == Stopped ? Passed : Fault;
         } else status = scan(count, passes, avx, pipe, r);
     }
-    closeTeam(count);
+    if (!measuring) closeTeam(count);
     if (!VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
     if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
+    else if (measuring && status == Passed) Line().add("done").send();
     else if (status == Mismatch)
         Line().add("mismatch").number(r.pass).number(r.kind).number(r.offset)
             .number(r.expected, 16).number(r.actual, 16).number(r.thread).number(r.phase).send();

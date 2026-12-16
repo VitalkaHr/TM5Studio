@@ -15,6 +15,12 @@ public partial class MainWindow
 public partial class MemCoreWindow : Window
 {
     readonly MemCoreHistory history;
+    readonly string sweepFolder;
+
+    void OpenSweep(object sender, RoutedEventArgs e)
+    {
+        if (!busy) new SweepWindow(sweepFolder) { Owner = this }.ShowDialog();
+    }
     Process? worker;
     bool closeAfterStop;
 
@@ -28,6 +34,7 @@ public partial class MemCoreWindow : Window
         History.SelectionChanged += (_, _) => SelectedHistory();
         SelectedHistory();
         history = new(folder);
+        sweepFolder = Path.Combine(folder, "Sweeps");
         RefreshHistory();
         Memory.ItemsSource = new object[] { 1, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, "Авто" };
         Memory.SelectedIndex = 2;
@@ -185,7 +192,7 @@ public partial class MemCoreWindow : Window
         bool automatic = Threads.SelectedItem is string;
         busy = true;
         stopRequested = false;
-        Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = CompareButton.IsEnabled = false;
+        Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = CompareButton.IsEnabled = SweepButton.IsEnabled = false;
         RunButton.Content = "Остановить";
         try
         {
@@ -211,7 +218,7 @@ public partial class MemCoreWindow : Window
         finally
         {
             busy = false;
-            Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = true;
+            Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = SweepButton.IsEnabled = true;
             RunButton.Content = "Запустить";
             UpdateHint();
             SelectedHistory();

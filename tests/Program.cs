@@ -162,6 +162,12 @@ partial class Tests
             CheckMemCore();
             return;
         }
+        CheckSweepParser();
+        if (args.Contains("--sweep-smoke"))
+        {
+            CheckSweepWindow();
+            return;
+        }
         CheckCrashReports();
         CheckMemCorePlan();
         if (args.Contains("--benchmark-smoke"))

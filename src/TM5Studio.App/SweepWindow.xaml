@@ -1,0 +1,62 @@
+<Window x:Class="Studio.SweepWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Кэш и память · MemCore" Width="870" Height="810" WindowStartupLocation="CenterOwner"
+ Background="#0C1119" Foreground="#F1F5FC" FontFamily="Segoe UI" FontSize="14">
+ <Window.Resources>
+  <Style TargetType="ComboBox">
+   <Setter Property="Height" Value="32"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+  </Style>
+ </Window.Resources>
+ <Border Padding="22,16">
+  <DockPanel>
+   <StackPanel DockPanel.Dock="Top">
+    <DockPanel>
+     <Button DockPanel.Dock="Right" x:Name="Start" Width="124" Height="34" Click="Toggle"
+       Content="Измерить" Background="#67E1BF" Foreground="#102A28" FontWeight="SemiBold"/>
+     <ComboBox x:Name="Limit" DockPanel.Dock="Right" Margin="8,0,10,0" Width="104"/>
+     <TextBlock Text="Буфер до" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#B8C6D9"/>
+     <TextBlock Text="Кэш и память" FontSize="23" FontWeight="SemiBold"/>
+    </DockPanel>
+    <TextBlock x:Name="Budget" Foreground="#B8C6D9" Margin="0,6,0,10" TextWrapping="Wrap"/>
+    <DockPanel>
+     <TextBlock Text="История" VerticalAlignment="Center" Foreground="#B8C6D9" Margin="0,0,12,0"/>
+     <ComboBox x:Name="History" DisplayMemberPath="Summary"/>
+    </DockPanel>
+    <TextBlock x:Name="Status" Foreground="#FFD18B" Margin="0,10,0,4" TextWrapping="Wrap"/>
+    <ProgressBar x:Name="Progress" Height="4" Background="#314052" Foreground="#67E1BF" BorderThickness="0"/>
+    <TextBlock x:Name="Caches" Margin="0,10,0,9" Foreground="#B8C6D9" TextWrapping="Wrap"/>
+    <UniformGrid Columns="2">
+     <Border Background="#161F2D" CornerRadius="10" Padding="12" Margin="0,0,6,0">
+      <StackPanel>
+       <TextBlock Foreground="Orange" Text="Задержка · нс" FontWeight="SemiBold"/>
+       <Canvas x:Name="DelayGraph" Height="108" Margin="0,7" ClipToBounds="True"/>
+       <TextBlock x:Name="DelayScale" FontSize="12" Foreground="#B8C6D9"/>
+      </StackPanel>
+     </Border>
+     <Border Background="#161F2D" CornerRadius="10" Padding="12" Margin="6,0,0,0">
+      <StackPanel>
+       <TextBlock FontWeight="SemiBold" FontSize="13">
+        <Run Foreground="#62C6FF" Text="Чтение"/><Run Text="  "/><Run Foreground="#67E1BF" Text="Запись"/>
+        <Run Text="  "/><Run Foreground="#C3A6FF" Text="Копирование"/>
+       </TextBlock>
+       <Canvas x:Name="SpeedGraph" Height="108" Margin="0,7" ClipToBounds="True"/>
+       <TextBlock x:Name="SpeedScale" FontSize="12" Foreground="#B8C6D9"/>
+      </StackPanel>
+     </Border>
+    </UniformGrid>
+    <UniformGrid Columns="5" Margin="0,14,26,6" TextBlock.Foreground="#B8C6D9" TextBlock.FontSize="13">
+     <TextBlock Text="Буфер"/><TextBlock Text="Задержка, нс" TextAlignment="Right"/>
+     <TextBlock Text="Чтение" TextAlignment="Right"/><TextBlock Text="Запись" TextAlignment="Right"/>
+     <TextBlock Text="Копирование" TextAlignment="Right"/>
+    </UniformGrid>
+   </StackPanel>
+   <TextBlock DockPanel.Dock="Bottom" Margin="0,10,0,0" Foreground="#A1B3CE" FontSize="13" TextWrapping="Wrap"
+    Text="* Разброс времени больше 20 % медианы. Скорости в МиБ/с. Копирование использует два буфера. По горизонтали размер удваивается от 4 КиБ. Пунктир отмечает размеры кэшей по данным Windows."/>
+   <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" x:Name="Table">
+    <StackPanel x:Name="Rows" Margin="0,0,8,0"/>
+   </ScrollViewer>
+  </DockPanel>
+ </Border>
+</Window>

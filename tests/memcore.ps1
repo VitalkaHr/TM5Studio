@@ -8,6 +8,9 @@ function Test-MemCoreCommand([string[]]$Arguments, [int]$Code, [string]$Expected
     Write-Output "OK $Arguments"
 }
 Test-MemCoreCommand @('--self-test') 0 'self-test ok'
+Test-MemCoreCommand @('--sweep','0') 4 'MemCore *'
+Test-MemCoreCommand @('--sweep','512') 4 'MemCore *'
+Test-MemCoreCommand @('--sweep','1','extra') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','2147483648','--passes','1') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','0') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','21') 4 'MemCore *'
@@ -17,10 +20,15 @@ Test-MemCoreCommand @('--mib','1','--passes','1','--threads','17') 4 'MemCore *'
 $mutex = [Threading.Mutex]::new($false,'Local\TM5Studio.Engine')
 try {
     Test-MemCoreCommand @('--mib','1','--passes','1') 3 'busy'
+    Test-MemCoreCommand @('--sweep','1') 3 'busy'
     Test-MemCoreCommand @('--mib','8192','--passes','1') 3 'busy'
     Test-MemCoreCommand @('--mib','auto','--passes','1','--threads','2') 3 'busy'
 } finally { $mutex.Dispose() }
 if ($Smoke) {
+    $sweep = & $Exe --sweep 1
+    if ($LASTEXITCODE -or $sweep[0] -notlike 'sweep *' -or $sweep[-1] -ne 'done' -or
+        @($sweep -like 'point *').Count -ne 9) { throw 'Incomplete memory sweep' }
+    Write-Output 'OK memory sweep'
     foreach ($threads in 1,3,16) {
         $lines = & $Exe --mib 1 --passes 2 --threads $threads
         if ($LASTEXITCODE -or $lines[0] -notmatch "^config (AVX2|SSE2) 1 $threads$" -or
