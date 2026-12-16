@@ -38,6 +38,7 @@
   <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,14">
    <Button x:Name="Export" DockPanel.Dock="Right" Content="Сохранить отчёт…" Foreground="#53E4BA" IsEnabled="False" Padding="12,4" Margin="10,0,0,0" Click="ExportReport"/>
    <Button DockPanel.Dock="Right" Content="Обновить" Padding="12,4" Click="Refresh"/>
+   <Button DockPanel.Dock="Right" Content="Журнал сбоев" Padding="10,4" Margin="0,0,10,0" Click="OpenCrashes"/>
    <TextBlock Text="История тестирования" FontSize="22" FontWeight="SemiBold"/>
   </DockPanel>
   <Border Grid.Row="1" Background="#151D29" CornerRadius="10" Padding="6">

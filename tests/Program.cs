@@ -128,6 +128,11 @@ partial class Tests
             return;
         }
         var app = new Application();
+        if (args is ["--dispatcher-probe"])
+        {
+            ProbeDispatcher(app);
+            return;
+        }
         SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
         if (args.Contains("--portable-check"))
         {
@@ -157,6 +162,7 @@ partial class Tests
             CheckMemCore();
             return;
         }
+        CheckCrashReports();
         CheckPlans();
         CheckProfiles();
         if (args.Contains("--overview-preview"))

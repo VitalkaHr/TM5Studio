@@ -43,13 +43,6 @@ public class Dashboard : INotifyPropertyChanged
 
 public partial class MainWindow : Window
 {
-    [STAThread]
-    public static int Main(string[] args)
-    {
-        if (args.Length > 0 && args[0] == "--sensors") return Sensors.Run(args);
-        if (args.Length > 0 && args[0] == "--host") return Engine.Host(args);
-        return new Application().Run(new MainWindow());
-    }
     readonly Dashboard vm = new();
     readonly string settings = Path.Combine(Engine.Data, "settings.json");
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -108,14 +101,17 @@ public partial class MainWindow : Window
     async void StartMonitoring(object sender, RoutedEventArgs e)
     {
         Loaded -= StartMonitoring;
+        CrashLog.Stage = "Monitoring / PDH initialization";
         var hardware = Task.Run(Hardware.Load);
         var counters = await Task.Run(() => new Telemetry());
         if (closed) { counters.Dispose(); return; }
         telemetry = counters;
+        CrashLog.Stage = "Monitoring / WMI hardware";
         info = await hardware;
         if (closed) return;
         Passport.DataContext = info;
         if (details != null) details.DataContext = info;
+        CrashLog.Stage = "Running";
     }
     void ShowHardware(object sender, RoutedEventArgs e)
     {
@@ -136,7 +132,9 @@ public partial class MainWindow : Window
     internal MainWindow(ComputerProfile profile)
     {
         computer = profile;
+        CrashLog.Stage = "Main window / XAML";
         InitializeComponent();
+        CrashLog.Stage = "Main window / settings";
         refreshLayout = WindowFit.Attach(this, 0, 0, Adapt);
         DataContext = vm;
         Passport.DataContext = info;
@@ -160,9 +158,11 @@ public partial class MainWindow : Window
         Closed += (_, _) => { closed = true; monitor.Stop(); timer.Stop(); telemetry?.Dispose(); };
         Logs.IsEnabled = false;
         ready = true;
+        CrashLog.Stage = "Main window / validation and first refresh";
         Validate();
         Navigate(true);
         Tick();
+        CrashLog.Stage = "Main window / layout";
         timer.Tick += (_, _) => Tick();
         timer.Start();
         Closing += (_, e) =>
@@ -445,6 +445,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (ex is not Win32Exception { NativeErrorCode: 1223 })
+                CrashLog.Write("TM5 / launch or communication", ex);
             ShowState("Запуск отменён", true);
             ConsoleBox.Text = ex.Message;
         }

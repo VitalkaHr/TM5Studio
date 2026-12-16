@@ -7,6 +7,23 @@ namespace Studio;
 public partial class RunHistoryWindow : Window
 {
     readonly string folder;
+    void OpenCrashes(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!Directory.Exists(CrashLog.Folder))
+            {
+                MessageBox.Show(this, "Сохранённых отчётов о сбоях пока нет.", "TM5 Studio");
+                return;
+            }
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(CrashLog.Folder)
+                { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(this, ex.Message, "TM5 Studio");
+        }
+    }
     public RunHistoryWindow(string runsFolder)
     {
         folder = runsFolder;

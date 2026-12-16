@@ -2,4 +2,5 @@
   <ItemGroup><EmbeddedResource Include="inventory.json" LogicalName="inventory.json"/></ItemGroup>
   <ItemGroup><ProjectReference Include="../TM5Studio.Core/TM5Studio.Core.csproj"/></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="Tests"/></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="TM5Studio"/></ItemGroup>
 </Project>

@@ -8,7 +8,7 @@ $name="TM5Studio-MemCore-$flavor"
 if($Versioned){
     [xml]$props=Get-Content 'Directory.Build.props' -Raw
     $version=$props.Project.PropertyGroup.Version
-    if($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?(-alpha\.\d+)?$'){throw 'Invalid project version'}
+    if($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?(-alpha\.\d+(\.\d+)?)?$'){throw 'Invalid project version'}
     $name="TM5Studio-$version-win-x64-$flavor"
 }
 $target=Join-Path $PSScriptRoot "release\$name"

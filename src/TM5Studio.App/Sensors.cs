@@ -59,7 +59,7 @@ public static class Sensors
             return 0;
         }
         catch (IOException) { return 0; }
-        catch (Exception) { return 2; }
+        catch (Exception ex) { CrashLog.Write("Sensor helper", ex); return 2; }
     }
     static void Collect(IHardware hw, List<Reading> rows)
     {

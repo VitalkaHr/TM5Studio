@@ -235,10 +235,14 @@ public partial class MemCoreWindow : Window
             }
             await worker.WaitForExitAsync();
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
+            if (worker.ExitCode is < 0 or > 3 || last == "fault" ||
+                (worker.ExitCode == 0 && (!complete || last != "passed")))
+                CrashLog.Write("MemCore / unexpected exit or incomplete session", null, worker.ExitCode);
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             Stage.Text = "Сбой запуска или связи";
+            CrashLog.Write("MemCore / launch or communication", ex);
             Details.Text = ex.Message;
         }
         finally

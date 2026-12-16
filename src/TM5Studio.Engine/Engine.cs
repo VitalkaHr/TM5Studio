@@ -12,7 +12,7 @@ public static class Engine
     public static readonly string[] Profiles = Hashes.Keys.Where(k => k.EndsWith(".cfg"))
         .Select(k => Path.GetFileNameWithoutExtension(k)).ToArray();
     public static readonly int[] Minutes = [1, 5, 15, 30, 60, 90, 120, 180];
-    public static readonly bool Portable = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.flag"));
+    public static readonly bool Portable = Storage.Portable;
     public static string SavePath(string folder) => Portable && Path.GetFullPath(folder).StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase)
         ? Path.GetRelativePath(AppContext.BaseDirectory, folder) : folder;
     public static string RestorePath(string? folder)
@@ -28,8 +28,7 @@ public static class Engine
         }
         return Locate() ?? "";
     }
-    public static readonly string Data = Portable ? Path.Combine(AppContext.BaseDirectory, "Data") : Path.Combine(Environment.GetFolderPath(
-        Environment.SpecialFolder.LocalApplicationData), "TM5Studio");
+    public static readonly string Data = Storage.Data;
     public static string Folder(Guid id) => Path.Combine(Data, "Runs", id.ToString("N"));
     public static string? Locate()
     {
@@ -112,7 +111,7 @@ public static class Engine
             finally { cancel.Cancel(); }
             return process.ExitCode == 0 ? 0 : 4;
         }
-        catch (Exception) { return 2; }
+        catch (Exception ex) { CrashLog.Write("TM5 host", ex); return 2; }
     }
 
     public static void Watch(Process process, WaitHandle stop) => Watch(process, stop, null);
