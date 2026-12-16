@@ -24,14 +24,21 @@ if ($Smoke) {
     foreach ($threads in 1,3,16) {
         $lines = & $Exe --mib 1 --passes 2 --threads $threads
         if ($LASTEXITCODE -or $lines[0] -notmatch "^config (AVX2|SSE2) 1 $threads$" -or
-            $lines[-1] -ne 'passed' -or @($lines -like 'speed *').Count -ne 12) {
+            $lines[-1] -ne 'passed' -or @($lines -like 'speed *').Count -ne 18) {
             throw "Unexpected session for $threads threads"
         }
         $steps = @($lines -like 'progress *')
-        if ($steps.Count -ne 24) { throw 'Incomplete session' }
-        for ($i=0; $i -lt 24; $i++) {
-            $expected = 'progress {0} {1} {2} {3}' -f ([math]::Floor(($i+1)*100/24)),([math]::Floor($i/12)+1),([math]::Floor($i/2)%6),($i%2)
-            if ($steps[$i] -ne $expected) { throw "Expected $expected" }
+        $counts = @(2,2,2,2,2,2,6,4,3)
+        if ($steps.Count -ne 50) { throw 'Incomplete session' }
+        $i = 0
+        foreach ($pass in 1,2) {
+            for ($k=0; $k -lt $counts.Count; $k++) {
+                for ($phase=0; $phase -lt $counts[$k]; $phase++) {
+                    $expected = "progress $(($i+1)*2) $pass $k $phase"
+                    if ($steps[$i] -ne $expected) { throw "Expected $expected" }
+                    $i++
+                }
+            }
         }
         Write-Output "OK $($lines[0]) two passes"
     }

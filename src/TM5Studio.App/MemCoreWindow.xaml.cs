@@ -14,7 +14,6 @@ public partial class MainWindow
 
 public partial class MemCoreWindow : Window
 {
-    static readonly string[] Patterns = ["Шахматный", "Инверсия", "По индексу", "Бегущая единица", "Бегущий ноль", "Псевдослучайный"];
     readonly MemCoreHistory history;
     Process? worker;
     bool closeAfterStop;
@@ -99,17 +98,20 @@ public partial class MemCoreWindow : Window
     static (string Title, string Detail) Diagnose(string pass, string kind, string offset,
         string expected, string actual, string[] tail)
     {
-        if (int.TryParse(kind, out int k) && k >= 0 && k < Patterns.Length &&
+        if (int.TryParse(kind, out int k) && k >= 0 && k < MemCoreProgress.Plan.Length &&
             ulong.TryParse(offset, out ulong address) && address % 8 == 0 &&
             ulong.TryParse(expected, System.Globalization.NumberStyles.HexNumber, null, out var a) &&
             ulong.TryParse(actual, System.Globalization.NumberStyles.HexNumber, null, out var b) && a != b &&
-            tail.Length <= 1)
+            tail.Length <= 2)
         {
             ulong mask = a ^ b;
             string bits = string.Join(", ", Enumerable.Range(0, 64).Where(i => (mask & (1UL << i)) != 0));
-            string thread = tail.Length == 1 ? $" · поток {tail[0]}" : "";
+            var test = MemCoreProgress.Plan[k];
+            string thread = tail.Length >= 1 ? $" · поток {tail[0]}" : "";
+            string phase = tail.Length == 2 && int.TryParse(tail[1], out int op) && (uint)op < test.Phases.Length
+                ? $" · {test.Phases[op]}" : "";
             return ("Обнаружено несовпадение",
-                $"Проход {pass} · {Patterns[k]}{thread} · смещение {address} байт\n" +
+                $"Проход {pass} · {test.Name}{phase}{thread} · смещение {address} байт\n" +
                 $"Ожидалось 0x{expected} · прочитано 0x{actual}\n" +
                 $"XOR 0x{mask:X16} · изменено битов {System.Numerics.BitOperations.PopCount(mask)}\n" +
                 $"Номера битов от младшего (0–63) — {bits}");
@@ -197,8 +199,8 @@ public partial class MemCoreWindow : Window
             worker = Process.Start(start) ?? throw new IOException("Не удалось запустить MemCore.");
             RunButton.Content = "Остановить";
             string last = "";
-            bool complete = false, configured = false;
-            int steps = 0;
+            bool configured = false, invalid = false;
+            var progress = new MemCoreProgress(passes);
             while (await worker.StandardOutput.ReadLineAsync() is string line)
             {
                 last = line;
@@ -209,6 +211,8 @@ public partial class MemCoreWindow : Window
                 {
                     configured = true;
                     Configuration.Text = $"{memory} МиБ · {team} пот. · {fields[1]}";
+                    if (RunButton.IsEnabled) Stage.Text = $"Проход 1 из {passes}";
+                    Details.Text = progress.Description;
                 }
                 if (fields is ["speed", var write, var read] && ulong.TryParse(write, out var written)
                     && ulong.TryParse(read, out var verified))
@@ -217,23 +221,23 @@ public partial class MemCoreWindow : Window
                     ShowPlots(rates, temperatures, clock.ElapsedMilliseconds);
                     Speed.Text = $"Запись {write} МиБ/с   ·   Сверка {read} МиБ/с";
                 }
-                if (fields is ["progress", var percent, var pass, var kind, "0" or "1"]
-                    && int.TryParse(percent, out int p) && p >= Bar.Value && p <= 100
-                    && int.TryParse(kind, out int k) && k >= 0 && k < Patterns.Length)
+                if (fields[0] == "progress")
                 {
-                    bool reading = fields[4] == "1";
-                    int total = passes * Patterns.Length * 2;
-                    if (configured && pass == (steps / (Patterns.Length * 2) + 1).ToString()
-                        && k == steps / 2 % Patterns.Length && reading == (steps % 2 == 1)
-                        && p == (steps + 1) * 100 / total) steps++;
-                    complete = steps == total && p == 100;
+                    if (!configured || fields.Length != 5 || !int.TryParse(fields[1], out int p)
+                        || !int.TryParse(fields[2], out int pass) || !int.TryParse(fields[3], out int k)
+                        || !int.TryParse(fields[4], out int phase) || !progress.Accept(pass, k, phase, p))
+                    {
+                        invalid = true;
+                        continue;
+                    }
                     Bar.Value = p;
                     Percent.Text = $"{p} %";
-                    if (RunButton.IsEnabled) Stage.Text = $"Проход {pass} из {passes}";
-                    Details.Text = Patterns[k] + (reading ? " · сверка" : " · запись");
+                    if (RunButton.IsEnabled) Stage.Text = $"Проход {progress.CurrentPass} из {passes}";
+                    Details.Text = progress.Description;
                 }
             }
             await worker.WaitForExitAsync();
+            bool complete = progress.Complete && !invalid;
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
             if (worker.ExitCode is < 0 or > 3 || last == "fault" ||
                 (worker.ExitCode == 0 && (!complete || last != "passed")))
@@ -253,7 +257,7 @@ public partial class MemCoreWindow : Window
             worker?.Dispose();
             RefreshHistory(new(started, clock.ElapsedMilliseconds, requested, passes,
                 Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text,
-                Preset.Text, rates.ToArray(), temperatures.ToArray()));
+                Preset.Text, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length));
             worker = null;
             Options.IsEnabled = RunButton.IsEnabled = true;
             RunButton.Content = "Запустить";

@@ -67,7 +67,7 @@ partial class Tests
         var saved = new MemCoreHistory(historyRoot).Recent().ToList();
         Check(saved.Count == 2 && saved[0].Title == "Остановлено" && saved[1].Percent == 100,
             "MemCore persisted sessions and damaged file");
-        Check(saved[1].Rates?.Length == 6 && saved[1].Heat?.All(x => x.Cpu == null) == true,
+        Check(saved[1].Rates?.Length == 9 && saved[1].AlgorithmCount == 9 && saved[1].Heat?.All(x => x.Cpu == null) == true,
             "MemCore history rates without sensor");
         var diagnostic = MemCoreWindow.Finish(1, "mismatch 2 5 4096 F0 71 3", false);
         Check(diagnostic.Detail.Contains("поток 3") && diagnostic.Detail.Contains("0, 7") &&
@@ -163,6 +163,7 @@ partial class Tests
             return;
         }
         CheckCrashReports();
+        CheckMemCorePlan();
         CheckPlans();
         CheckProfiles();
         if (args.Contains("--overview-preview"))

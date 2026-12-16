@@ -6,10 +6,11 @@ namespace Studio;
 internal sealed record MemCoreEntry(DateTimeOffset Started, long ElapsedMs,
     string Requested, int Passes, string Configuration, string Speed,
     int Percent, string Title, string Detail, string? Profile = null,
-    RatePoint[]? Rates = null, HeatPoint[]? Heat = null)
+    RatePoint[]? Rates = null, HeatPoint[]? Heat = null, int? AlgorithmCount = null)
 {
     public string Summary => $"{Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {Title}   ·   {Percent}%";
-    public string Description => $"{Profile ?? "alpha.2"} · {Configuration} · {Passes} прох. · {ElapsedMs / 1000.0:F2} с\n{Speed}\n{Detail}";
+    public string Description => $"{Profile ?? "alpha.2"} · {Configuration} · {Passes} прох. · {ElapsedMs / 1000.0:F2} с\n{Speed}\n" +
+        (AlgorithmCount is int count ? $"Алгоритмов в плане — {count}. " : "") + Detail;
 }
 
 internal sealed class MemCoreHistory(string folder)
