@@ -12,7 +12,7 @@ public partial class PerformanceWindow : Window
     {
         InitializeComponent();
         result = item.Performance!;
-        WindowFit.Attach(this, 660, 604 + 18 * (result.Teams?.Length ?? 0));
+        WindowFit.Attach(this, 660, 604 + 29 * (result.Algorithms.Length - 9) + 18 * (result.Teams?.Length ?? 0));
         Caption.Text = $"{item.Started.LocalDateTime:dd.MM.yyyy HH:mm:ss} · {item.Profile} · {item.Configuration}";
         Total.Text = $"{result.Total:F2} мс  ·  {result.Threads} пот.";
         TeamDetails.Text = result.Teams is { } teams

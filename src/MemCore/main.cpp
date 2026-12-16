@@ -78,8 +78,8 @@ struct Result {
     unsigned thread = 0, phase = 0;
 };
 
-constexpr unsigned march = 6, moving = 7, blockMove = 8, maxThreads = 16;
-constexpr unsigned phases[] = {2, 2, 2, 2, 2, 2, 6, 4, 3};
+constexpr unsigned march = 6, moving = 7, blockMove = 8, stripes = 9, pageStride = 10, maxThreads = 16;
+constexpr unsigned phases[] = {2, 2, 2, 2, 2, 2, 6, 4, 3, 4, 2};
 constexpr unsigned kinds = sizeof phases / sizeof phases[0];
 constexpr unsigned stepsPerPass = [] {
     unsigned total = 0;
@@ -160,10 +160,15 @@ void avxBlock(Job& j, Word i, Word end) {
 // Direction is monotonic within each partition, including across chunk boundaries.
 bool descending(unsigned kind, unsigned phase) {
     return (kind == march && (phase == 3 || phase == 4)) ||
-           (kind == moving && phase == 2);
+           ((kind == moving || kind == stripes) && phase == 2);
 }
 
 Word expectedAt(Word index, unsigned pass, unsigned kind, unsigned phase) {
+    if (kind == stripes) {
+        bool high = ((index / 8 + pass) & 1) != 0;
+        return high != (phase == 2) ? ~Word(0) : 0;
+    }
+    if (kind == pageStride) return (index * sizeof(Word)) ^ (Word(pass) << 48);
     if (kind == march) return phase == 2 || phase == 4 ? ~Word(0) : 0;
     if (kind == moving) {
         Word base = pattern(index, pass, 5);
@@ -209,6 +214,20 @@ void specialBlock(Job& j, Word begin, Word end, bool reverse) {
     }
 }
 
+// Traverse equal word offsets across all 4 KiB pages of the chunk first.
+void pageBlock(Job& j, Word begin, Word end) {
+    volatile Word* data = j.data;
+    for (Word lane = 0; lane < blockWords; ++lane)
+        for (Word i = begin + lane; i < end; i += blockWords) {
+            Word expected = expectedAt(i, j.pass, pageStride, j.phase);
+            if (!j.read) data[i] = expected;
+            else {
+                Word actual = data[i];
+                if (actual != expected) return mismatch(j, i, actual, expected);
+            }
+        }
+}
+
 DWORD WINAPI work(void* context) {
     auto& j = *static_cast<Job*>(context);
     constexpr Word chunk = 8192;
@@ -233,6 +252,8 @@ DWORD WINAPI work(void* context) {
                 case march: specialBlock<march>(j, i, end, reverse); break;
                 case moving: specialBlock<moving>(j, i, end, reverse); break;
                 case blockMove: specialBlock<blockMove>(j, i, end, reverse); break;
+                case stripes: specialBlock<stripes>(j, i, end, reverse); break;
+                case pageStride: pageBlock(j, i, end); break;
             }
         }
         SetEvent(j.done);
@@ -284,6 +305,10 @@ bool checkState(const Word* data, Word words, unsigned pass, unsigned kind, unsi
     for (Word i = 0; i < words; ++i) {
         Word value;
         if (kind == march) value = phase == 1 || phase == 3 ? ~Word(0) : 0;
+        else if (kind == stripes) {
+            value = ((i & 8) != 0) != ((pass & 1) != 0) ? ~Word(0) : 0;
+            if (phase == 1) value = ~value;
+        } else if (kind == pageStride) value = (Word(pass) << 48) | (i * 8);
         else if (kind == moving) {
             value = pattern(i, pass, 5);
             if (phase == 1) value = ~value;
@@ -297,8 +322,11 @@ bool checkState(const Word* data, Word words, unsigned pass, unsigned kind, unsi
     return true;
 }
 
+struct Probe { Word index, mask; };
+
 Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result,
-            bool demo = false, unsigned inject = kinds, unsigned injectPhase = 1) {
+            bool demo = false, unsigned inject = kinds, unsigned injectPhase = 1,
+            const Probe* probe = nullptr) {
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
     Word ticks[2] = {}, volume[2] = {};
@@ -308,11 +336,14 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
     Word totalTicks = 0, writeTicks = 0;
     __atomic_store_n(&failed, 0, __ATOMIC_RELAXED);
     for (unsigned pass = 1; pass <= passes; ++pass)
-    for (unsigned kind = 0; kind < kinds; ++kind)
+    for (unsigned kind = probe ? inject : 0; kind < (probe ? inject + 1 : kinds); ++kind)
     for (unsigned phase = 0; phase < phases[kind]; ++phase) {
         if (cancelled(pipe)) return Stopped;
         if (!demo && lowMemory()) return Pressure;
-        if (demo && phase == injectPhase && inject == kind) {
+        if (demo && probe && phase == injectPhase) {
+            if (probe->index >= jobs[count-1].end) return Fault;
+            jobs[0].data[probe->index] ^= probe->mask;
+        } else if (demo && phase == injectPhase && inject == kind) {
             auto& target = jobs[count-1];
             target.data[target.end - 1] ^= 1;
             // Corrupt both ends of a single worker's partition to test direction.
@@ -389,6 +420,36 @@ bool selfTest(unsigned count, bool avx, Result& r) {
     return true;
 }
 
+// Only called with the private 64 KiB diagnostic allocation and three workers.
+Status diagnose(unsigned count, bool avx) {
+    Result r;
+    if (scan(count, 1, avx, false, r, true) != Passed) return Fault;
+    if (!Line().add(avx ? "clean AVX2" : "clean SSE2").send()) return Stopped;
+    const Probe probes[] = {{0, 1}, {jobs[1].begin + 3, 0xFF00}, {jobs[count-1].end - 1, 1ull << 63}};
+    bool complete = true;
+    for (unsigned k = 0; k < kinds; ++k) {
+        unsigned hits = 0, trials = 0;
+        for (unsigned p = 1; p < phases[k]; ++p)
+        for (auto probe : probes) {
+            bool moved = k == blockMove && p == 1;
+            Word index = moved ? probe.index ^ blockWords : probe.index;
+            unsigned phase = moved ? 2 : p;
+            unsigned owner = 0;
+            while (index >= jobs[owner].end) ++owner;
+            Word expected = k < march ? pattern(index, 1, k) : expectedAt(index, 1, k, phase);
+            Status status = scan(count, 1, avx, false, r, true, k, p, &probe);
+            if (status != Passed && status != Mismatch) return status;
+            ++trials;
+            if (status == Mismatch && r.pass == 1 && r.kind == k && r.phase == phase &&
+                r.thread == owner + 1 && r.offset == index * sizeof(Word) &&
+                r.expected == expected && r.actual == (expected ^ probe.mask)) ++hits;
+        }
+        complete &= hits == trials;
+        if (!Line().add("detected").number(k).number(hits).number(trials).send()) return Stopped;
+    }
+    return complete ? Passed : Mismatch;
+}
+
 unsigned budget(Word physical, Word commit) {
     Word free = (physical < commit ? physical : commit) / MiB;
     if (free <= 512) return 0;
@@ -423,7 +484,8 @@ unsigned parse(const wchar_t* s, unsigned limit) {
 #include "sweep.inl"
 
 int run(int argc, wchar_t** args) {
-    bool demo = argc == 2 && !lstrcmpW(args[1], L"--self-test");
+    bool diagnosticRun = argc == 2 && !lstrcmpW(args[1], L"--diagnose");
+    bool demo = diagnosticRun || (argc == 2 && !lstrcmpW(args[1], L"--self-test"));
     bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
     int length = argc - int(pipe);
     SYSTEM_INFO system;
@@ -447,12 +509,12 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --help").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
     if (demo) count = 3;
-    if (!demo) {
+    if (!demo || diagnosticRun) {
         if (cancelled(pipe)) { Line().add("stopped").send(); return Stopped; }
         // Keep the Studio session lock until ExitProcess releases all handles.
         HANDLE lock = CreateMutexW(nullptr, TRUE, L"Local\\TM5Studio.Engine");
@@ -464,7 +526,7 @@ int run(int argc, wchar_t** args) {
         stats.dwLength = sizeof stats;
         unsigned available = GlobalMemoryStatusEx(&stats) ? budget(stats.ullAvailPhys, stats.ullAvailPageFile) : 0;
         if (automatic) mib = available;
-        if (!mib || mib > available) {
+        if (!diagnosticRun && (!mib || mib > available)) {
             Line().add("memory").send();
             return Fault;
         }
@@ -480,7 +542,8 @@ int run(int argc, wchar_t** args) {
     Status status = Fault;
     if (measuring) status = sweep::run(data, size / 2, pipe, count, length, adaptive);
     else if (openTeam(data, words, count)) {
-        if (demo) {
+        if (diagnosticRun) status = diagnose(count, avx);
+        else if (demo) {
             bool ok = budget(512 * MiB, 2048 * MiB) == 0 && budget(4096 * MiB, 513 * MiB) == 1
                 && budget(4096 * MiB, 2048 * MiB) == 1536 && budget(16384 * MiB, 32768 * MiB) == 12288
                 && pattern(0, 1, 5) != pattern(0, 2, 5) && sweep::selfTest(data) && selfTest(count, false, r)
@@ -491,7 +554,8 @@ int run(int argc, wchar_t** args) {
     }
     closeTeam(count);
     if (!VirtualFree(data, 0, MEM_RELEASE)) status = Fault;
-    if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
+    if (diagnosticRun) Line().add(status == Passed ? "complete" : status == Mismatch ? "missed" : "fault").send();
+    else if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
     else if (measuring && status == Passed) Line().add("done").send();
     else if (status == Mismatch)
         Line().add("mismatch").number(r.pass).number(r.kind).number(r.offset)

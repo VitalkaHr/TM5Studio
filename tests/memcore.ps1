@@ -26,10 +26,21 @@ $mutex = [Threading.Mutex]::new($false,'Local\TM5Studio.Engine')
 try {
     Test-MemCoreCommand @('--mib','1','--passes','1') 3 'busy'
     Test-MemCoreCommand @('--sweep','1') 3 'busy'
+    Test-MemCoreCommand @('--diagnose') 3 'busy'
     Test-MemCoreCommand @('--mib','8192','--passes','1') 3 'busy'
     Test-MemCoreCommand @('--mib','auto','--passes','1','--threads','2') 3 'busy'
 } finally { $mutex.Dispose() }
+Test-MemCoreCommand @('--diagnose','--mib','1') 4 'MemCore *'
 if ($Smoke) {
+    $cases = & $Exe --diagnose
+    if ($LASTEXITCODE -or $cases.Count -ne 13 -or $cases[0] -notmatch '^clean (AVX2|SSE2)$' -or
+        $cases[-1] -ne 'complete') { throw 'Incomplete diagnostic' }
+    $expectedCases = @(3,3,3,3,3,3,15,9,6,9,3)
+    for ($i=0; $i -lt $expectedCases.Count; $i++) {
+        $n = $expectedCases[$i]
+        if ($cases[$i+1] -ne "detected $i $n $n") { throw "Detection failure $i" }
+    }
+    Write-Output 'OK 60 synthetic cases'
     $sweep = & $Exe --sweep 1
     if ($LASTEXITCODE -or $sweep[0] -notlike 'sweep *' -or $sweep[-1] -ne 'done' -or
         @($sweep -like 'point *').Count -ne 9) { throw 'Incomplete memory sweep' }
@@ -41,27 +52,27 @@ if ($Smoke) {
     foreach ($threads in 1,3,16) {
         $lines = & $Exe --mib 1 --passes 2 --threads $threads
         if ($LASTEXITCODE -or $lines[0] -notmatch "^config (AVX2|SSE2) 1 $threads$" -or
-            $lines[-1] -ne 'passed' -or @($lines -like 'speed *').Count -ne 18) {
+            $lines[-1] -ne 'passed' -or @($lines -like 'speed *').Count -ne 22) {
             throw "Unexpected session for $threads threads"
         }
         $steps = @($lines -like 'progress *')
         $metrics = @($lines -like 'metric *')
-        if ($metrics.Count -ne 18) { throw 'Incomplete metrics' }
+        if ($metrics.Count -ne 22) { throw 'Incomplete metrics' }
         for ($m=0; $m -lt $metrics.Count; $m++) {
             $v = $metrics[$m].Split(' ')
-            if ($v.Count -ne 7 -or [int]$v[1] -ne (1+[math]::Floor($m/9)) -or
-                [int]$v[2] -ne ($m%9) -or [long]$v[4] -le 0 -or [long]$v[5] -le 0 -or
+            if ($v.Count -ne 7 -or [int]$v[1] -ne (1+[math]::Floor($m/11)) -or
+                [int]$v[2] -ne ($m%11) -or [long]$v[4] -le 0 -or [long]$v[5] -le 0 -or
                 [long]$v[6] -le 0 -or [long]$v[3] -lt ([long]$v[4]+[long]$v[5])) {
                 throw 'Invalid algorithm timing'
             }
         }
-        $counts = @(2,2,2,2,2,2,6,4,3)
-        if ($steps.Count -ne 50) { throw 'Incomplete session' }
+        $counts = @(2,2,2,2,2,2,6,4,3,4,2)
+        if ($steps.Count -ne 62) { throw 'Incomplete session' }
         $i = 0
         foreach ($pass in 1,2) {
             for ($k=0; $k -lt $counts.Count; $k++) {
                 for ($phase=0; $phase -lt $counts[$k]; $phase++) {
-                    $expected = "progress $(($i+1)*2) $pass $k $phase"
+                    $expected = "progress $([math]::Floor(($i+1)*100/62)) $pass $k $phase"
                     if ($steps[$i] -ne $expected) { throw "Expected $expected" }
                     $i++
                 }

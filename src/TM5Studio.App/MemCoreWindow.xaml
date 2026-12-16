@@ -8,8 +8,9 @@
  <StackPanel>
   <DockPanel>
    <Button x:Name="SweepButton" DockPanel.Dock="Right" Width="158" Height="32" Content="Кэш и память" Click="OpenSweep" Foreground="#102A28" Background="#94D6FF"/>
-   <TextBlock Text="α8" DockPanel.Dock="Right" Margin="0,0,12,0" Foreground="#FFD18B" VerticalAlignment="Center"/>
-   <TextBlock Text="MemCore Engine" FontSize="23" FontWeight="SemiBold"/>
+   <Button x:Name="DiagnosticButton" DockPanel.Dock="Right" Width="145" Margin="0,0,8,0" Height="32" Content="Самодиагностика" Click="OpenDiagnostic"
+     ToolTip="Проверка обнаружения искусственных ошибок в отдельном буфере 64 КиБ"/>
+   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α9</Run></TextBlock>
   </DockPanel>
   <TextBlock Text="Проверка выделенного буфера в Windows. Остальная память не проверяется." TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,16"/>
   <UniformGrid Columns="4" x:Name="Options">
@@ -38,7 +39,7 @@
     </DockPanel>
     <ProgressBar x:Name="Bar" Height="6" Margin="0,12" Foreground="#67E1BF" Background="#314052" BorderThickness="0"/>
     <TextBox IsReadOnly="True" Background="Transparent" BorderThickness="0" VerticalScrollBarVisibility="Auto" x:Name="Details" Foreground="#C3CFE0" TextWrapping="Wrap" Height="46"
-     Text="9 алгоритмов за проход, включая March C−, Moving Inversions и Block Move. Остановка при первом несовпадении."/>
+     Text="11 алгоритмов за проход, включая инверсию полос 64 Б и обход с шагом 4 КиБ. Остановка при первом несовпадении."/>
     <TextBlock x:Name="Configuration" Text="Автовыбор SSE2 / AVX2" Foreground="#A1B3CE" TextWrapping="Wrap"/>
     <TextBlock x:Name="Speed" Text="Запись —   ·   Сверка —" Foreground="#67E1BF" TextWrapping="Wrap" Margin="0,4,0,0"/>
    </StackPanel>

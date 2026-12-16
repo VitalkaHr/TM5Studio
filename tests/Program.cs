@@ -27,6 +27,20 @@ partial class Tests
         dialog.UpdateLayout();
         Directory.CreateDirectory("research/memcore");
         Save(dialog, "research/memcore/window.png");
+        var detection = new DetectionWindow();
+        detection.Show();
+        detection.Start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var deadline = Stopwatch.StartNew();
+        while (!detection.Start.IsEnabled && deadline.Elapsed.TotalSeconds < 18)
+        {
+            detection.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            Thread.Sleep(10);
+        }
+        Check(detection.Summary.Text.Contains("60 из 60") && detection.Rows.Children.Count == 11 &&
+            dialog.History.Items.Count == 0, "synthetic detection separate from RAM history");
+        detection.UpdateLayout();
+        Save(detection, "research/memcore/detection.png");
+        detection.Close();
         var corner = dialog.RunButton.TranslatePoint(new Point(dialog.RunButton.ActualWidth,
             dialog.RunButton.ActualHeight), (FrameworkElement)dialog.Content);
         var viewport = (ScrollViewer)dialog.Content;
@@ -67,8 +81,23 @@ partial class Tests
         var saved = new MemCoreHistory(historyRoot).Recent().ToList();
         Check(saved.Count == 2 && saved[0].Title == "Остановлено" && saved[1].Percent == 100,
             "MemCore persisted sessions and damaged file");
-        Check(saved[1].Rates?.Length == 9 && saved[1].AlgorithmCount == 9 && saved[1].Heat?.All(x => x.Cpu == null) == true,
+        Check(saved[1].Rates?.Length == 11 && saved[1].AlgorithmCount == 11 && saved[1].Heat?.All(x => x.Cpu == null) == true,
             "MemCore history rates without sensor");
+        var current = saved[1];
+        var metrics = current.Performance!;
+        var old = current with { Started = current.Started.AddDays(-1), AlgorithmCount = 9,
+            Performance = metrics with { Algorithms = metrics.Algorithms[..9] } };
+        var comparison = new PerformanceWindow(current, [current, old]);
+        comparison.Show();
+        comparison.UpdateLayout();
+        Check(comparison.Rows.Children.Count == 60 && comparison.Baseline.Items.Count == 0,
+            "exclude nine-algorithm baseline");
+        Save(comparison, "research/memcore/metrics11.png");
+        comparison.Close();
+        var oldView = new PerformanceWindow(old, [old]);
+        oldView.Show();
+        Check(oldView.Rows.Children.Count == 50, "legacy algorithm rows");
+        oldView.Close();
         var diagnostic = MemCoreWindow.Finish(1, "mismatch 2 5 4096 F0 71 3", false);
         Check(diagnostic.Detail.Contains("поток 3") && diagnostic.Detail.Contains("0, 7") &&
             diagnostic.Detail.Contains("0x0000000000000081"), "MemCore XOR mask and bit positions");

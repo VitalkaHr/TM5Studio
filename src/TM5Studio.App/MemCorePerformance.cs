@@ -17,13 +17,13 @@ internal sealed record MemCorePerformance(int MiB, int Threads, string Simd, Alg
         AlgorithmRate.Rate(MiB * Algorithms.Length, Algorithms.Sum(x => x.WriteMs)),
         AlgorithmRate.Rate(MiB * Algorithms.Length, Algorithms.Sum(x => x.VerifyMs)));
 
-    internal bool Valid => MiB is > 0 and <= int.MaxValue / 9 && Threads is >= 1 and <= 16 &&
-        Algorithms?.Length == MemCoreProgress.Plan.Length && Algorithms.All(x => x?.Valid == true) &&
+    internal bool Valid => Algorithms?.Length is 9 or 11 && MiB > 0 && MiB <= int.MaxValue / Algorithms.Length &&
+        Threads is >= 1 and <= 16 && Algorithms.All(x => x?.Valid == true) &&
         (Teams == null || Teams.Length is > 0 and <= 5 &&
             Teams.All(x => x is { Threads: >= 1 and <= 16, Ms: > 0, Write: > 0, Verify: > 0 }));
 
     internal bool Comparable(MemCorePerformance other) => Valid && other.Valid && other.MiB == MiB &&
-        (Teams == null) == (other.Teams == null);
+        Algorithms.Length == other.Algorithms.Length && (Teams == null) == (other.Teams == null);
 }
 
 // Aggregate raw counter ticks per algorithm, then normalize to one pass.

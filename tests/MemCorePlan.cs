@@ -4,8 +4,8 @@ partial class Tests
 {
     static void CheckMemCorePlan()
     {
-        int[] counts = [2, 2, 2, 2, 2, 2, 6, 4, 3];
-        Check(MemCoreProgress.StepsPerPass == 25, "MemCore plan length");
+        int[] counts = [2, 2, 2, 2, 2, 2, 6, 4, 3, 4, 2];
+        Check(MemCoreProgress.StepsPerPass == 31, "MemCore plan length");
         foreach (int passes in new[] { 1, 2, 20 })
         {
             var progress = new MemCoreProgress(passes);
@@ -15,13 +15,23 @@ partial class Tests
             for (int op = 0; op < counts[k]; op++)
                 if (progress.Complete || progress.CurrentPass != pass ||
                     !progress.Description.Contains(MemCoreProgress.Plan[k].Phases[op]) ||
-                    !progress.Accept(pass, k, op, ++steps * 100 / (25 * passes)))
+                    !progress.Accept(pass, k, op, ++steps * 100 / (31 * passes)))
                     throw new Exception($"Invalid stage {pass}/{k}/{op}");
             Check(progress.Complete, $"MemCore {passes} passes");
             Check(!progress.Accept(passes, 8, 2, 100) && !progress.Complete, "MemCore extra phase rejected");
         }
+        var lines = new[] { "clean SSE2" }.Concat(counts.Select((c, i) =>
+            $"detected {i} {3 * (c - 1)} {3 * (c - 1)}")).Append("complete").ToArray();
+        Check(DetectionReport.Parse(lines, 0)?.Hits.Sum() == 60 &&
+            DetectionReport.Parse(lines[..^1], 0) == null, "diagnostic completion required");
+        lines[1] = "detected 0 2 3";
+        Check(DetectionReport.Parse(lines, 0) == null, "diagnostic false success rejected");
+        lines[^1] = "missed";
+        Check(DetectionReport.Parse(lines, 1)?.Hits.Sum() == 59, "diagnostic partial detection");
+        lines[1] = lines[2];
+        Check(DetectionReport.Parse(lines, 1) == null, "diagnostic duplicate rejected");
         var broken = new MemCoreProgress(1);
-        Check(broken.Accept(1, 0, 0, 4) && !broken.Accept(1, 1, 0, 12) && !broken.Complete,
+        Check(broken.Accept(1, 0, 0, 3) && !broken.Accept(1, 1, 0, 12) && !broken.Complete,
             "MemCore missing phase rejected");
         var error = MemCoreWindow.Finish(1, "mismatch 2 6 8192 FFFFFFFFFFFFFFFF 7FFFFFFFFFFFFFFF 2 4", false);
         Check(error.Detail.Contains("March C−") && error.Detail.Contains("↓") && error.Detail.Contains("63"),
