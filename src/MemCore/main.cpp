@@ -437,7 +437,9 @@ int run(int argc, wchar_t** args) {
         passes = parse(args[4], 20);
         if (length == 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
     }
-    unsigned limit = (length == 3 || length == 5) && !lstrcmpW(args[1], L"--sweep") ? parse(args[2], 256) : 0;
+    bool adaptive = length == 6 && !lstrcmpW(args[5], L"--adaptive");
+    bool diagnostic = adaptive || (length == 6 && !lstrcmpW(args[5], L"--fixed"));
+    unsigned limit = (length == 3 || length == 5 || diagnostic) && !lstrcmpW(args[1], L"--sweep") ? parse(args[2], 256) : 0;
     bool measuring = limit == 1 || limit == 8 || limit == 64 || limit == 256;
     if (measuring) {
         count = length == 3 ? 1 : !lstrcmpW(args[3], L"--threads") ? parse(args[4], maxThreads) : 0;
@@ -445,7 +447,7 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 [--threads 1..16] | --self-test | --help").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16] | --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
@@ -476,7 +478,7 @@ int run(int argc, wchar_t** args) {
     Result r;
     Word words = size / sizeof(Word);
     Status status = Fault;
-    if (measuring) status = sweep::run(data, size / 2, pipe, count, length == 5);
+    if (measuring) status = sweep::run(data, size / 2, pipe, count, length, adaptive);
     else if (openTeam(data, words, count)) {
         if (demo) {
             bool ok = budget(512 * MiB, 2048 * MiB) == 0 && budget(4096 * MiB, 513 * MiB) == 1

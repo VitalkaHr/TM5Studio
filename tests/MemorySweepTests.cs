@@ -24,14 +24,37 @@ partial class Tests
         wrong.Accept("sweep 10000000 1 32 256 6144 2 5");
         wrong.Accept("point 4 524288 262144 268435456 40000 80000 160000 5");
         Check(!wrong.Samples.Any(), "sweep thread mismatch");
+        const string header = "sweep 10000000 1 32 256 6144 1 5 12";
+        var adaptive = new MemorySweep(1);
+        adaptive.Accept(header);
+        for (int i = 0; i < 9; i++)
+            adaptive.Accept($"point {4 << i} 1048576 131072 67108864 100000 200000 400000 0 134217728 268435456 120");
+        adaptive.Accept("done");
+        var point = adaptive.Samples.First();
+        Check(adaptive.Complete && point is { Ns: 12.5, Read: 6400, Write: 6400, Copy: 6400 }
+            && point.Diagnostics is { ShortestMs: 10, BackgroundPermille: 120 }, "adaptive work normalized by operation");
+        Check(point.Quality(true) == "Высокая" && point.Quality(false) == "Средняя"
+            && (point with { Noise = 1 }).Quality(true) == "Средняя" && (point with { Noise = 3 }).Quality(true) == "Низкая"
+            && (point with { Diagnostics = new(200, 10) }).Quality(true) == "Низкая"
+            && (point with { Diagnostics = new(null, 10) }).Quality(true) == "Средняя"
+            && (point with { Diagnostics = new(0, 5) }).Quality(true) == "Средняя", "quality thresholds and missing CPU");
+        foreach (var tail in new[] { "134217728 268435456 1002", "1 268435456 100", "134217728 0 0", "0" })
+        {
+            var bad = new MemorySweep(1);
+            bad.Accept(header);
+            bad.Accept($"point 4 1048576 131072 67108864 100000 200000 400000 0 {tail}");
+            Check(!bad.Samples.Any(), "reject malformed adaptive point");
+        }
         var csv = Path.GetTempFileName();
         try
         {
             SweepReport.Export(multi.Snapshot(), csv);
             var lines = File.ReadAllLines(csv);
-            Check(lines.Length == 10 && lines.All(x => x.Split(';').Length == 21)
-                && lines[1].Contains(";CPU-Z TXT;11;12;13;28;4;") && lines[1].EndsWith(";да;нет;да;нет"),
+            Check(lines.Length == 10 && lines.All(x => x.Split(';').Length == 25)
+                && lines[1].Contains(";CPU-Z TXT;11;12;13;28;4;") && lines[1].EndsWith(";да;нет;да;нет;;;;"),
                 "CSV timings and scatter flags");
+            SweepReport.Export(adaptive.Snapshot(), csv);
+            Check(File.ReadAllLines(csv)[1].EndsWith(";12;Высокая"), "adaptive CSV background and quality");
         }
         finally { File.Delete(csv); }
         Check(new[] { 1, 8, 64, 256 }.Select(SweepResult.Count).SequenceEqual(new[] { 9, 12, 15, 17 }),
@@ -92,6 +115,8 @@ partial class Tests
         Directory.CreateDirectory("research/memcore");
         Save(dialog, "research/memcore/sweep-idle.png");
         dialog.Threads.SelectedIndex = Math.Min(3, dialog.Threads.Items.Count - 1);
+        Check(dialog.Adaptive.IsChecked == false, "fixed sweep by default");
+        dialog.Adaptive.IsChecked = true;
         Run(true);
         Check(!dialog.Export.IsEnabled, "no export after stop");
         Check(dialog.History.Items.Count == 0 && !Directory.Exists(folder), "sweep stop without saving");
@@ -100,20 +125,27 @@ partial class Tests
         Check(dialog.Rows.Children.Count == 15 && dialog.Progress.Value == 100 && dialog.History.Items.Count == 1,
             "sweep 64 MiB all points");
         var result = SweepResult.Recent(folder).Single();
-        Check(dialog.Export.IsEnabled && result.Repeats == 5 && result.Threads == dialog.Threads.SelectedIndex + 1,
+        Check(dialog.Export.IsEnabled && result.Repeats == 5 && result.Threads == dialog.Threads.SelectedIndex + 1
+            && result.Points.All(p => p.Diagnostics is { Valid: true, Adaptive: true }),
             "sweep metadata and export");
         Console.WriteLine(folder);
         foreach (var p in result.Points)
             Console.WriteLine($"{p.KiB} KiB   {p.Ns:F2} ns   {p.Read:F0}   {p.Write:F0}   {p.Copy:F0}");
         Save(dialog, "research/memcore/sweep.png");
+        dialog.Adaptive.IsChecked = false;
+        dialog.Limit.SelectedIndex = 0;
+        Run(false);
+        Check(SweepResult.Recent(folder).First().Points.All(p => p.Diagnostics is { Adaptive: false }),
+            "fixed workload with CPU diagnostics");
         File.WriteAllText(Path.Combine(folder, "broken.json"), "{");
         var saved = new SweepWindow(folder) { Width = 650, Height = 510 };
         saved.Show();
+        saved.History.SelectedIndex = 1;
         saved.Width = 650;
         saved.Height = 510;
         saved.UpdateLayout();
         Save(saved, "research/memcore/sweep-small.png");
-        Check(saved.Rows.Children.Count == 15 && saved.History.Items.Count == 1 &&
+        Check(saved.Rows.Children.Count == 15 && saved.History.Items.Count == 2 &&
             saved.DelayGraph.Children.Count > 15 && saved.SpeedGraph.Children.Count > 45,
             "sweep compact graph and history recovery");
         saved.Close();

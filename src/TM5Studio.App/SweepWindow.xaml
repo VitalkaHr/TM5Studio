@@ -21,7 +21,11 @@
      <TextBlock Text="Потоки" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#B8C6D9"/>
      <TextBlock Text="Кэш и память" FontSize="23" FontWeight="SemiBold"/>
     </DockPanel>
-    <TextBlock x:Name="Budget" Foreground="#B8C6D9" Margin="0,6,0,10" TextWrapping="Wrap"/>
+    <DockPanel Margin="0,7,0,9">
+     <CheckBox x:Name="Adaptive" IsChecked="False" Foreground="#67E1BF" Content="Адаптивно · 12 мс" DockPanel.Dock="Right"
+       ToolTip="Снимите отметку для фиксированного объёма работы, как в alpha.7."/>
+     <TextBlock x:Name="Budget" Foreground="#B8C6D9" TextWrapping="Wrap"/>
+    </DockPanel>
     <DockPanel>
      <Button x:Name="Import" Content="Тайминги из CPU-Z…" Click="ImportClick" DockPanel.Dock="Right" Height="28" Width="154"/>
      <TextBlock x:Name="TimingLabel" VerticalAlignment="Center" Text="Новый замер · тайминги не указаны" Foreground="#B8C6D9"/>
@@ -53,14 +57,14 @@
       </StackPanel>
      </Border>
     </UniformGrid>
-    <UniformGrid Columns="5" Margin="0,14,26,6" TextBlock.Foreground="#B8C6D9" TextBlock.FontSize="13">
-     <TextBlock Text="Буфер"/><TextBlock Text="Задержка, нс" TextAlignment="Right"/>
+    <UniformGrid Columns="6" Margin="0,14,26,6" TextBlock.Foreground="#B8C6D9" TextBlock.FontSize="13">
+     <TextBlock Text="Буфер"/><TextBlock Text="Нс" TextAlignment="Right"/>
      <TextBlock Text="Чтение" TextAlignment="Right"/><TextBlock Text="Запись" TextAlignment="Right"/>
-     <TextBlock Text="Копирование" TextAlignment="Right"/>
+     <TextBlock Text="Копия" TextAlignment="Right"/><TextBlock Text="Оценка" TextAlignment="Right"/>
     </UniformGrid>
    </StackPanel>
    <TextBlock DockPanel.Dock="Bottom" Margin="0,10,0,0" Foreground="#A1B3CE" FontSize="13" TextWrapping="Wrap"
-    Text="* Разброс времени больше 20 % медианы. Скорости в МиБ/с. Копирование использует два буфера. По горизонтали размер удваивается от 4 КиБ. Пунктир отмечает размеры кэшей по данным Windows."/>
+    Text="* Разброс времени больше 20 % медианы. Скорости в МиБ/с. Копирование использует два буфера. Пунктир — размеры кэшей. Наведите курсор на строку, чтобы увидеть фон ЦП и длительность."/>
    <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" x:Name="Table">
     <StackPanel x:Name="Rows" Margin="0,0,8,0"/>
    </ScrollViewer>

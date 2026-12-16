@@ -42,10 +42,44 @@ bool checkCycle(Word* data, Word lines) {
     return index == 0;
 }
 
+// Bound calibration even if the pilot is abnormally fast.
+Word factor(Word targetTicks, Word elapsed) {
+    if (!elapsed || elapsed >= targetTicks) return 1;
+    Word n = 1 + (targetTicks - 1) / elapsed;
+    return n > 32 ? 32 : n;
+}
+
+Word fileTicks(FILETIME t) {
+    return (Word(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+}
+
+struct Cpu {
+    Word total, idle, process;
+    bool sample() {
+        FILETIME i, k, u, created, exited;
+        if (!GetSystemTimes(&i, &k, &u)) return false;
+        total = fileTicks(k) + fileTicks(u);
+        idle = fileTicks(i);
+        if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &k, &u)) return false;
+        process = fileTicks(k) + fileTicks(u);
+        return true;
+    }
+
+    // Per mille of total CPU capacity outside MemCore. 1001 = unavailable.
+    unsigned background(Cpu end) const {
+        if (end.total <= total || end.idle < idle || end.process < process) return 1001;
+        Word span = end.total - total;
+        Word used = end.idle - idle + end.process - process;
+        if (used >= span) return 0; // Coarse OS accounting may round up.
+        return unsigned(((span - used) * 1000 + span / 2) / span);
+    }
+};
+
 bool selfTest(Word* buffer) {
     unsigned noise = 0;
     Word stable[] = {100, 110, 90, 101, 99}, noisy[] = {111, 90, 100, 100, 95};
-    return summarize(stable, 1, noise) == 100 && !noise &&
+    return factor(120, 0) == 1 && factor(120, 1) == 32 && factor(120, 31) == 4 &&
+        Cpu{100, 50, 20}.background({300, 150, 80}) == 200 && summarize(stable, 1, noise) == 100 && !noise &&
         summarize(noisy, 2, noise) == 100 && noise == 2 && checkCycle(buffer, 64) && checkCycle(buffer, 1024);
 }
 
@@ -79,6 +113,8 @@ unsigned workers;
 Word *target, rounds;
 Kernel operation;
 bool extended;
+bool diagnostics;
+Word targetTicks;
 
 DWORD WINAPI bandwidth(void* context) {
     auto& j = *static_cast<Job*>(context);
@@ -110,8 +146,14 @@ bool dispatch(Word* src, Word* dst, Word bytes, Word iterations) {
 }
 
 template<Kernel op>
-Word measure(Word* src, Word* dst, Word bytes, Word iterations, bool pipe, unsigned& noise) {
+Word measure(Word* src, Word* dst, Word bytes, Word& iterations, bool pipe, unsigned& noise) {
     if (!dispatch<op>(src, dst, bytes, 1)) return 0;
+    if (targetTicks) {
+        if (cancelled(pipe)) return 0;
+        Word start = now();
+        if (!dispatch<op>(src, dst, bytes, iterations)) return 0;
+        iterations *= factor(targetTicks, now() - start);
+    }
     Word ticks[repeats];
     for (auto& sample : ticks) {
         if (cancelled(pipe)) return 0;
@@ -130,6 +172,8 @@ Status point(Word* src, Word* dst, Word bytes, bool pipe) {
         jobs[i].begin = lines * i / workers * stride;
         jobs[i].end = lines * (i + 1) / workers * stride;
     }
+    Cpu before{}, after{};
+    bool cpuAvailable = diagnostics && before.sample();
     link(src, lines);
     Word latency[repeats];
     // Warm up once, then time full multiples of the cycle length.
@@ -147,30 +191,38 @@ Status point(Word* src, Word* dst, Word bytes, bool pipe) {
         Word elapsed = now() - start;
         if (index != 0 || !elapsed) return Fault;
         if (run) latency[run - 1] = elapsed;
+        else hops *= factor(targetTicks, elapsed);
     }
     // Amortize event wake-up costs for short cache-resident streams.
-    Word volume = (extended ? (workers > 1 && bytes <= MiB ? 256 : 64) : 32) * MiB;
+    Word volume = (extended ? (!targetTicks && workers > 1 && bytes <= MiB ? 256 : 64) : 32) * MiB;
     Word iterations = bytes < volume ? volume / bytes : 1;
+    Word writeIterations = iterations, copyIterations = iterations;
     unsigned noise = 0;
     Word delay = summarize(latency, 1, noise);
     Word read = measure<Read>(src, dst, bytes, iterations, pipe, noise);
     if (cancelled(pipe)) return Stopped;
     if (!read) return Fault;
     if (lowMemory()) return Pressure;
-    Word write = measure<Write>(src, dst, bytes, iterations, pipe, noise);
+    Word write = measure<Write>(src, dst, bytes, writeIterations, pipe, noise);
     if (cancelled(pipe)) return Stopped;
     if (!write) return Fault;
     if (lowMemory()) return Pressure;
     for (Word i = 0; i < bytes / sizeof(Word); ++i)
         if (dst[i] != 0x5a5a5a5a5a5a5a5aull) return Fault;
-    Word copy = measure<Copy>(src, dst, bytes, iterations, pipe, noise);
+    Word copy = measure<Copy>(src, dst, bytes, copyIterations, pipe, noise);
     if (cancelled(pipe)) return Stopped;
     if (!read || !write || !copy) return Fault;
     for (Word i = 0; i < bytes / sizeof(Word); ++i)
         if (src[i] != dst[i]) return Fault;
-    return Line().add("point").number(bytes / 1024).number(hops)
+    Line row;
+    row.add("point").number(bytes / 1024).number(hops)
         .number(delay).number(bytes * iterations)
-        .number(read).number(write).number(copy).number(noise).send() ? Passed : Stopped;
+        .number(read).number(write).number(copy).number(noise);
+    if (diagnostics) {
+        unsigned background = cpuAvailable && after.sample() ? before.background(after) : 1001;
+        row.number(bytes * writeIterations).number(bytes * copyIterations).number(background);
+    }
+    return row.send() ? Passed : Stopped;
 }
 
 void cacheSizes(DWORD_PTR cpu, DWORD* sizes) {
@@ -191,8 +243,9 @@ void cacheSizes(DWORD_PTR cpu, DWORD* sizes) {
     VirtualFree(info, 0, MEM_RELEASE);
 }
 
-Status run(Word* data, Word bytes, bool pipe, unsigned count, bool metadata) {
-    extended = metadata;
+Status run(Word* data, Word bytes, bool pipe, unsigned count, int length, bool adaptive) {
+    extended = length >= 5;
+    diagnostics = length == 6;
     workers = count;
     target = data + bytes / sizeof(Word);
     if (count > 1 && !openTeam(data, bytes / sizeof(Word), count, bandwidth)) return Fault;
@@ -216,6 +269,11 @@ Status run(Word* data, Word bytes, bool pipe, unsigned count, bool metadata) {
     header.add("sweep").number(freq.QuadPart).number(cpu != 0)
         .number(caches[0]).number(caches[1]).number(caches[2]);
     if (extended) header.number(count).number(repeats);
+    if (adaptive) {
+        constexpr unsigned targetMs = 12;
+        targetTicks = Word(freq.QuadPart) * targetMs / 1000;
+        header.number(targetMs);
+    } else if (diagnostics) header.number(0);
     if (!header.send()) return Stopped;
     Word* dst = data + bytes / sizeof(Word);
     for (Word i = 0; i < bytes / sizeof(Word); ++i) {

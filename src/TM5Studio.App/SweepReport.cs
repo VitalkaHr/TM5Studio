@@ -61,7 +61,7 @@ internal static class SweepReport
         {
             using (var writer = new StreamWriter(tmp, false, new UTF8Encoding(true)))
             {
-                writer.WriteLine("Начало;Потоки скорости;Повторы;Привязка задержки;L1 КиБ;L2 КиБ;L3 КиБ;Источник таймингов;CL;tRCD;tRP;tRAS;Буфер КиБ;Задержка нс;Чтение МиБ/с;Запись МиБ/с;Копирование МиБ/с;Разброс >20% задержка;Чтение >20%;Запись >20%;Копирование >20%");
+                writer.WriteLine("Начало;Потоки скорости;Повторы;Привязка задержки;L1 КиБ;L2 КиБ;L3 КиБ;Источник таймингов;CL;tRCD;tRP;tRAS;Буфер КиБ;Задержка нс;Чтение МиБ/с;Запись МиБ/с;Копирование МиБ/с;Разброс >20% задержка;Чтение >20%;Запись >20%;Копирование >20%;Цель мс;Мин. медиана мс;Фон ЦП %;Оценка");
                 var t = result.Timings;
                 foreach (var p in result.Points)
                 {
@@ -69,7 +69,10 @@ internal static class SweepReport
                     writer.WriteLine(string.Join(";", result.Started.ToString("O"), result.Threads, result.Repeats,
                         result.Pinned ? "да" : "нет", result.L1, result.L2, result.L3, t == null ? "" : "CPU-Z TXT",
                         t?.CL, t?.RCD, t?.RP, t?.RAS, p.KiB, p.Ns.ToString("F3"), p.Read.ToString("F2"),
-                        p.Write.ToString("F2"), p.Copy.ToString("F2"), Flag(1), Flag(2), Flag(4), Flag(8)));
+                        p.Write.ToString("F2"), p.Copy.ToString("F2"), Flag(1), Flag(2), Flag(4), Flag(8),
+                        p.Diagnostics == null ? "" : p.Diagnostics.Adaptive ? SweepDiagnostics.TargetMs.ToString() : "0",
+                        p.Diagnostics?.ShortestMs.ToString("F3"), p.Diagnostics?.BackgroundPermille / 10.0,
+                        p.Diagnostics == null ? "" : p.Quality(result.Pinned)));
                 }
             }
             File.Move(tmp, path, true);

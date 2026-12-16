@@ -8,7 +8,7 @@
  <StackPanel>
   <DockPanel>
    <Button x:Name="SweepButton" DockPanel.Dock="Right" Width="158" Height="32" Content="Кэш и память" Click="OpenSweep" Foreground="#102A28" Background="#94D6FF"/>
-   <TextBlock Text="α7" DockPanel.Dock="Right" Margin="0,0,12,0" Foreground="#FFD18B" VerticalAlignment="Center"/>
+   <TextBlock Text="α8" DockPanel.Dock="Right" Margin="0,0,12,0" Foreground="#FFD18B" VerticalAlignment="Center"/>
    <TextBlock Text="MemCore Engine" FontSize="23" FontWeight="SemiBold"/>
   </DockPanel>
   <TextBlock Text="Проверка выделенного буфера в Windows. Остальная память не проверяется." TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,16"/>

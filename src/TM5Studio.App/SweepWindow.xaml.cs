@@ -61,8 +61,15 @@ public partial class SweepWindow : Window
         }
     }
 
-    static string Quality(SweepResult result) =>
-        $"Медиана из {result.Repeats} · точек с разбросом >20 % — {result.Points.Count(p => p.Noise != 0)} из {result.Points.Length}";
+    static string Quality(SweepResult result)
+    {
+        if (result.Points[0].Diagnostics == null)
+            return $"Медиана из {result.Repeats} · точек с разбросом >20 % — {result.Points.Count(p => p.Noise != 0)} из {result.Points.Length}";
+        int Count(string grade) => result.Points.Count(p => p.Quality(result.Pinned) == grade);
+        var peak = result.Points.Max(p => p.Diagnostics?.BackgroundPermille);
+        string cpu = peak is int bg ? $"до {bg / 10.0:F1} %" : "нет данных";
+        return $"Оценка точек · высокая {Count("Высокая")} · средняя {Count("Средняя")} · низкая {Count("Низкая")}   |   Фон ЦП {cpu}";
+    }
 
     internal SweepWindow(string directory)
     {
@@ -127,7 +134,7 @@ public partial class SweepWindow : Window
         {
             var row = new System.Windows.Controls.Primitives.UniformGrid
             {
-                Columns = 5, Height = 23,
+                Columns = 6, Height = 23, ToolTip = p.Details(result.Pinned),
                 Background = Rows.Children.Count % 2 == 0 ? new SolidColorBrush(Color.FromRgb(22, 31, 45)) : Brushes.Transparent
             };
             foreach (var value in new[] { SweepPoint.Size(p.KiB), $"{p.Ns:F2}", $"{p.Read:N0}", $"{p.Write:N0}", $"{p.Copy:N0}" })
@@ -138,6 +145,13 @@ public partial class SweepWindow : Window
                     Foreground = row.Children.Count == 1 ? Brushes.Orange : Brushes.WhiteSmoke,
                     VerticalAlignment = VerticalAlignment.Center
                 });
+            string grade = p.Quality(result.Pinned);
+            row.Children.Add(new TextBlock
+            {
+                Text = grade, FontSize = 13, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = grade switch { "Высокая" => Brushes.Aquamarine, "Средняя" => Brushes.Khaki,
+                    "Низкая" => Brushes.LightSalmon, _ => Brushes.LightGray }
+            });
             Rows.Children.Add(row);
         }
         Draw();
@@ -211,14 +225,15 @@ public partial class SweepWindow : Window
         int limit = Limits[Limit.SelectedIndex];
         int threads = Threads.SelectedIndex + 1;
         var sweep = new MemorySweep(limit, threads, pending);
-        Export.IsEnabled = Import.IsEnabled = Threads.IsEnabled = false;
+        Adaptive.IsEnabled = Export.IsEnabled = Import.IsEnabled = Threads.IsEnabled = false;
         History.IsEnabled = Limit.IsEnabled = false;
         History.SelectedIndex = -1;
         Start.Content = "Остановить";
         stopping = false;
         Status.Text = "Подготовка буферов…";
         Render(sweep.Snapshot());
-        var info = new ProcessStartInfo(System.IO.Path.Combine(AppContext.BaseDirectory, "MemCore.exe"), $"--sweep {limit} --threads {threads} --pipe")
+        string mode = Adaptive.IsChecked == true ? "--adaptive" : "--fixed";
+        var info = new ProcessStartInfo(System.IO.Path.Combine(AppContext.BaseDirectory, "MemCore.exe"), $"--sweep {limit} --threads {threads} {mode} --pipe")
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
         };
@@ -231,6 +246,7 @@ public partial class SweepWindow : Window
                 last = line;
                 sweep.Accept(line);
                 if (stopping) continue;
+                if (line == "done") continue;
                 Render(sweep.Snapshot());
                 Status.Text = $"Измерено размеров буфера — {sweep.Samples.Count} из {SweepResult.Count(limit)}";
                 Table.ScrollToBottom();
@@ -271,7 +287,7 @@ public partial class SweepWindow : Window
         {
             worker?.Dispose();
             worker = null;
-            Import.IsEnabled = Threads.IsEnabled = History.IsEnabled = Limit.IsEnabled = Start.IsEnabled = true;
+            Adaptive.IsEnabled = Import.IsEnabled = Threads.IsEnabled = History.IsEnabled = Limit.IsEnabled = Start.IsEnabled = true;
             Start.Content = "Измерить";
             if (closePending) Close();
         }

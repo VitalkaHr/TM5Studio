@@ -9,6 +9,8 @@ function Test-MemCoreCommand([string[]]$Arguments, [int]$Code, [string]$Expected
 }
 Test-MemCoreCommand @('--self-test') 0 'self-test ok'
 Test-MemCoreCommand @('--sweep','0') 4 'MemCore *'
+Test-MemCoreCommand @('--sweep','1','--threads','1','--unknown') 4 'MemCore *'
+Test-MemCoreCommand @('--sweep','1','--threads','0','--adaptive') 4 'MemCore *'
 Test-MemCoreCommand @('--sweep','1','--threads','0') 4 'MemCore *'
 Test-MemCoreCommand @('--sweep','1','--threads','17') 4 'MemCore *'
 Test-MemCoreCommand @('--sweep','1','--passes','2') 4 'MemCore *'
@@ -32,6 +34,10 @@ if ($Smoke) {
     if ($LASTEXITCODE -or $sweep[0] -notlike 'sweep *' -or $sweep[-1] -ne 'done' -or
         @($sweep -like 'point *').Count -ne 9) { throw 'Incomplete memory sweep' }
     Write-Output 'OK memory sweep'
+    $adaptive = & $Exe --sweep 1 --threads 1 --adaptive
+    if ($LASTEXITCODE -or $adaptive[0] -notlike 'sweep * 1 5 12' -or $adaptive[-1] -ne 'done' -or
+        @($adaptive -like 'point *').Count -ne 9) { throw 'Incomplete adaptive sweep' }
+    Write-Output 'OK adaptive sweep'
     foreach ($threads in 1,3,16) {
         $lines = & $Exe --mib 1 --passes 2 --threads $threads
         if ($LASTEXITCODE -or $lines[0] -notmatch "^config (AVX2|SSE2) 1 $threads$" -or
