@@ -18,6 +18,10 @@ Test-MemCoreCommand @('--sweep','512') 4 'MemCore *'
 Test-MemCoreCommand @('--sweep','1','extra') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','2147483648','--passes','1') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','0') 4 'MemCore *'
+Test-MemCoreCommand @('--mib','1','--passes','4','--threads','1','--renew','--stop-after','2') 4 'MemCore *'
+foreach ($invalid in '0','3','6','-1','abc') {
+    Test-MemCoreCommand @('--mib','1','--passes','4','--threads','1','--awe','--stop-after',$invalid) 4 'MemCore *'
+}
 Test-MemCoreCommand @('--mib','auto','--passes','1','--threads','1','--awe') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','257','--passes','1','--threads','1','--awe') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','1','--threads','1','--awe-renew') 4 'MemCore *'

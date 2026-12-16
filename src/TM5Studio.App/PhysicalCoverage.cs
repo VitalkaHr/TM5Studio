@@ -23,19 +23,26 @@ internal sealed record PhysicalCoverage(int PageBytes, long WindowsBytes, int Pa
         }
     }
 
+    internal int Gain(int index) => UniqueByPass[index] - (index == 0 ? 0 : UniqueByPass[index - 1]);
+    internal int ConsecutiveRepeats => UniqueByPass.Reverse().TakeWhile(x => x == UniqueByPass[^1]).Count() - 1;
     internal string Description => !Valid ? "Охват не подтверждён" :
-        Summary + $"\nСтраница {PageBytes} Б · уникальных страниц по итогам проходов: {string.Join(" → ", UniqueByPass)}";
+        Summary + $"\nСтраница {PageBytes} Б · уникальных страниц по итогам проходов {string.Join(" → ", UniqueByPass)}" +
+        $"\nНовых по проходам · {string.Join(" / ", Enumerable.Range(0, UniqueByPass.Length).Select(Gain))}";
 }
 
-internal sealed class CoverageSession(bool enabled, bool renew, int passes)
+internal sealed class CoverageSession(bool enabled, bool renew, int passes, int threshold = 0)
 {
     internal PhysicalCoverage? Result { get; private set; }
     internal bool Ready(int completed) => !enabled || (Result?.UniqueByPass.Length ?? 0) == completed;
+    internal bool ShouldStop => enabled && threshold is >= 1 and <= 5 && Result is { } result &&
+        result.UniqueByPass.Length < passes && result.ConsecutiveRepeats >= threshold;
     internal bool Complete => Ready(passes);
+    internal bool ConfirmStop(int exit, string last, int completed) => exit == 6 && ShouldStop &&
+        Ready(completed) && last == $"plateau {completed} {threshold}";
 
     internal bool Accept(string[] fields, int completed, BufferAllocation? buffer)
     {
-        if (!enabled || buffer == null || completed < 1 || completed > passes || !Ready(completed - 1) ||
+        if (!enabled || ShouldStop || buffer == null || completed < 1 || completed > passes || !Ready(completed - 1) ||
             fields is not ["coverage", var pass, var size, var count, var unique, var total] ||
             pass != completed.ToString() || buffer.Pass != (renew ? completed : 1) ||
             !int.TryParse(size, out int page) || !int.TryParse(count, out int pages) ||

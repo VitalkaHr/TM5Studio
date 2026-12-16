@@ -36,7 +36,21 @@ struct FrameSet {
     }
 };
 
+struct Growth {
+    Word previous = 0;
+    unsigned unchanged = 0;
+
+    bool stop(Word unique, unsigned threshold) {
+        unchanged = unique == previous ? unchanged + 1 : 0;
+        previous = unique;
+        return threshold && unchanged >= threshold;
+    }
+};
+
 bool selfTest() {
+    Growth growth;
+    if (growth.stop(8, 2) || growth.stop(8, 2) || growth.stop(9, 2) ||
+        growth.stop(9, 2) || !growth.stop(9, 2) || growth.stop(9, 0)) return false;
     Word slots[8] = {};
     FrameSet set{slots, 8, 0};
     return set.insert(0) && set.insert(8) && set.insert(0) && set.insert(16) &&

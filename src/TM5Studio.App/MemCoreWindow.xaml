@@ -10,7 +10,7 @@
    <Button x:Name="SweepButton" DockPanel.Dock="Right" Width="158" Height="32" Content="Кэш и память" Click="OpenSweep" Foreground="#102A28" Background="#94D6FF"/>
    <Button x:Name="DiagnosticButton" DockPanel.Dock="Right" Width="145" Margin="0,0,8,0" Height="32" Content="Самодиагностика" Click="OpenDiagnostic"
      ToolTip="Проверка обнаружения искусственных ошибок в отдельном буфере 64 КиБ"/>
-   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α11</Run></TextBlock>
+   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α12</Run></TextBlock>
   </DockPanel>
   <TextBlock x:Name="Installed" TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,8"
     ToolTip="Оценка аппаратного резерва по разнице между установленной ОЗУ и памятью, видимой Windows. Эта область не тестируется."/>
@@ -51,6 +51,11 @@
   <CheckBox x:Name="Awe" Foreground="#94D6FF" Margin="0,2" Content="AWE · физические страницы" ToolTipService.ShowOnDisabled="True"
     ToolTip="Для фиксированного объёма до 256 МиБ. MemCore временно включает имеющееся право блокировки страниц в своём процессе. Память блокируется до освобождения буфера."/>
   </WrapPanel>
+  <DockPanel x:Name="StopPanel" Margin="0,6,0,0" Visibility="Collapsed">
+   <ComboBox x:Name="StopAfter" DockPanel.Dock="Right" Width="100" Height="28" VerticalContentAlignment="Center"
+    ToolTip="Остановить после указанного числа полных проходов подряд без новых страниц. Любой прирост сбрасывает счётчик."/>
+   <TextBlock x:Name="StopCaption" Foreground="#B8C6D9" VerticalAlignment="Center" TextWrapping="Wrap"/>
+  </DockPanel>
   <TextBlock x:Name="CoverageLabel" Margin="0,5,0,0" FontSize="13" Foreground="#FFD18B" TextWrapping="Wrap"/>
   <Border Background="#161F2D" CornerRadius="10" Padding="16" Margin="0,10,0,12">
    <StackPanel>
@@ -72,6 +77,13 @@
     ToolTip="64 МиБ · 3 повтора на режим · подбор потоков для этого окна" Width="106" Height="36"/>
   <TextBlock x:Name="Hint" Foreground="#B8C6D9" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
   </DockPanel>
+  <Border x:Name="GrowthPanel" Background="#161F2D" CornerRadius="10" Padding="12,9" Margin="0,10,0,0" Visibility="Collapsed">
+   <StackPanel>
+    <TextBlock x:Name="GrowthCaption" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <UniformGrid x:Name="GrowthBars" Rows="1" Margin="0,6,0,0"/>
+    <TextBlock x:Name="GrowthDetail" Foreground="#B8C6D9" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
+   </StackPanel>
+  </Border>
   <UniformGrid Columns="2" Margin="0,14,0,0">
    <StackPanel Margin="0,0,8,0">
     <TextBlock><Run Foreground="Aquamarine" Text="Запись"/><Run Text="  ·  "/><Run Foreground="DeepSkyBlue" Text="Сверка"/></TextBlock>

@@ -52,8 +52,10 @@ internal sealed class MemCoreMetrics(int passes)
         count++;
     }
 
+    internal bool HasPasses(int completed) => !invalid && count == times.Length * completed;
+
     internal MemCorePerformance? Finish(int mib, int threads, string simd) =>
-        !invalid && count == times.Length * passes && mib > 0 ? new(mib, threads, simd, times) : null;
+        HasPasses(passes) && mib > 0 ? new(mib, threads, simd, times) : null;
 }
 
 internal static class MemCoreBenchmark

@@ -7,13 +7,16 @@ internal sealed record MemCoreEntry(DateTimeOffset Started, long ElapsedMs,
     string Requested, int Passes, string Configuration, string Speed,
     int Percent, string Title, string Detail, string? Profile = null,
     RatePoint[]? Rates = null, HeatPoint[]? Heat = null, int? AlgorithmCount = null,
-    MemCorePerformance? Performance = null, BufferAllocation[]? Buffers = null, PhysicalCoverage? Coverage = null)
+    MemCorePerformance? Performance = null, BufferAllocation[]? Buffers = null, PhysicalCoverage? Coverage = null,
+    int StopAfter = 0, bool AutoStopped = false)
 {
     public string Summary => $"{Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {Profile}   ·   {Title}   ·   {Percent}%";
     string Work => Performance?.Teams is { } teams ? $"{teams.Length * MemCoreBenchmark.Rounds} замеров" :
-        Profile == "Бенчмарк" ? "серия прервана" : $"{Passes} прох.";
+        Profile == "Бенчмарк" ? "серия прервана" :
+        AutoStopped && Coverage is { Valid: true } c ? $"{c.UniqueByPass.Length} из {Passes} прох." : $"{Passes} прох.";
     public string Description => $"{Profile ?? "alpha.2"} · {Configuration} · {Work} · {ElapsedMs / 1000.0:F2} с\n{Speed}\n" +
         (Coverage == null ? "" : Coverage.Description + "\n") +
+        (StopAfter > 0 ? $"Автоостановка после проходов без прироста подряд — {StopAfter}. " : "") +
         (AlgorithmCount is int count ? $"Алгоритмов в плане — {count}. " : "") + Detail +
         (Buffers is { Length: > 0 and <= 20 } && Buffers.All(b => b != null)
             ? "\nБуфер / резерв, МиБ · " + string.Join(" · ", Buffers.Select(b => $"{b.Pass}) {b.MiB} / {b.Reserve}")) : "");

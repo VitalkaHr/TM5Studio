@@ -27,6 +27,22 @@ partial class Tests
         Check(!new CoverageSession(false, false, 1).Accept(Row(1, 1024), 1, Buffer(1)) &&
             !new PhysicalCoverage(4096, 1024, 1024, [1024]).Valid &&
             MemCoreWindow.Finish(3, "privilege", false).Title == "AWE недоступен", "no implicit coverage or privilege");
+        var stop = new CoverageSession(true, true, 6, 2);
+        var full = new CoverageSession(true, true, 5, 2);
+        int[] totals = [1024, 1024, 1025, 1025, 1025];
+        for (int i = 1; i <= totals.Length; ++i)
+        {
+            Check(!stop.ShouldStop && stop.Accept(Row(i, totals[i-1]), i, Buffer(i)) &&
+                full.Accept(Row(i, totals[i-1]), i, Buffer(i)), $"coverage pass {i}");
+        }
+        Check(stop.ShouldStop && !stop.Complete && stop.Result!.Gain(2) == 1 &&
+            stop.Result.ConsecutiveRepeats == 2 && !stop.Accept(Row(6, 1026), 6, Buffer(6)),
+            "a single new page resets consecutive repeats");
+        Check(full.Complete && !full.ShouldStop && !full.ConfirmStop(6, "plateau 5 2", 5),
+            "last pass is a full completion");
+        Check(stop.ConfirmStop(6, "plateau 5 2", 5) && !stop.ConfirmStop(0, "plateau 5 2", 5)
+            && !stop.ConfirmStop(6, "plateau 4 2", 5) && !stop.ConfirmStop(6, "plateau 5 1", 5),
+            "early exit requires matching count, threshold and code");
     }
 
     // Explicit invocation only. The normal suite never enables lock-pages privilege.
@@ -43,6 +59,7 @@ partial class Tests
         dialog.Threads.SelectedItem = 2;
         dialog.Passes.SelectedItem = 3;
         dialog.Renew.IsChecked = dialog.Awe.IsChecked = true;
+        Check(dialog.StopAfter.SelectedIndex == 0 && dialog.StopAfter.Items.Count == 2, "auto-stop opt-in");
         void Run(bool stop)
         {
             dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -65,6 +82,23 @@ partial class Tests
         Console.WriteLine(entry.Coverage!.Description);
         dialog.UpdateLayout();
         Save(dialog, "research/memcore/awe.png");
+        dialog.Renew.IsChecked = false;
+        dialog.Passes.SelectedItem = 6;
+        dialog.StopAfter.SelectedIndex = 2;
+        Run(false);
+        var early = saved.Recent().First();
+        Check(early is { Percent: 50, Passes: 6, StopAfter: 2, AutoStopped: true, Performance: null,
+            Coverage.UniqueByPass: [1024, 1024, 1024] } && dialog.GrowthBars.Children.Count == 2 &&
+            dialog.Stage.Text.Contains("Автоостановка") && !dialog.CompareButton.IsEnabled,
+            "auto-stop after 3 of 6, retain coverage, exclude incomplete metrics");
+        dialog.UpdateLayout();
+        Save(dialog, "research/memcore/plateau.png");
+        dialog.History.SelectedIndex = 2;
+        Check(dialog.GrowthPanel.Visibility == Visibility.Collapsed, "no graph on cancellation");
+        dialog.History.SelectedIndex = 0;
+        Check(dialog.GrowthBars.Children.Count == 2, "history restores growth plot");
+        dialog.Passes.SelectedItem = 2;
+        Check(!dialog.StopAfter.IsEnabled && dialog.StopAfter.SelectedIndex == 0, "reset impossible threshold");
         dialog.Close();
     }
 }

@@ -147,7 +147,12 @@ partial class Tests
         Check(dialog.Renew.IsChecked == false, "single pass disables renewal");
 
         // Keep real hardware and live counters out of the documentation screenshot.
-        var preview = new MemCoreWindow(Path.Combine(historyRoot, "preview"));
+        var previewFolder = Path.Combine(historyRoot, "preview");
+        new MemCoreHistory(previewFolder).Save(new MemCoreEntry(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero), 800,
+            "4", 8, "4 МиБ", "", 75, "Автоостановка", "Пример", "AWE",
+            Coverage: new PhysicalCoverage(4096, 16128L * 1048576, 1024, [1024, 1200, 1262, 1342, 1342, 1342]),
+            StopAfter: 2, AutoStopped: true));
+        var preview = new MemCoreWindow(previewFolder);
         preview.Show();
         preview.Installed.Text = "Пример   ·   установлено 16 384 МиБ   ·   Windows 16 128 МиБ   ·   аппаратный резерв ≈ 256 МиБ";
         preview.Used.Text = "8 192 МиБ";
@@ -157,8 +162,20 @@ partial class Tests
         preview.Renew.IsChecked = true;
         preview.Memory.SelectedItem = 4;
         preview.Awe.IsChecked = true;
+        preview.Passes.SelectedItem = 8;
+        preview.StopAfter.SelectedIndex = 2;
+        Check(preview.GrowthBars.Children.Count == 5 && preview.GrowthDetail.Text.Contains("2 из 2"),
+            "growth plot with mixed gains and repeats");
         preview.UpdateLayout();
         Save(preview, "research/memcore/window-example.png");
+        preview.Width = 480;
+        preview.Height = 365;
+        preview.UpdateLayout();
+        var compact = (ScrollViewer)preview.Content;
+        var edge = preview.HistoryDetails.TranslatePoint(new Point(preview.HistoryDetails.ActualWidth,
+            preview.HistoryDetails.ActualHeight), (FrameworkElement)compact.Content);
+        Check(edge.X <= compact.ExtentWidth && edge.Y <= compact.ExtentHeight &&
+            preview.GrowthBars.ActualWidth > 0, "compact AWE history and plot accessible");
         preview.Close();
         dialog.Close();
     }

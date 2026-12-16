@@ -8,7 +8,7 @@
 namespace {
 using Word = unsigned long long;
 constexpr Word MiB = 1ull << 20;
-enum Status { Passed, Mismatch, Stopped, Fault, Invalid, Pressure };
+enum Status { Passed, Mismatch, Stopped, Fault, Invalid, Pressure, Plateau };
 // Events publish job state. These independent stop flags only need atomic
 // reads; polling must not write to a cache line shared by all workers.
 LONG interrupted;
@@ -504,6 +504,12 @@ int run(int argc, wchar_t** args) {
     bool demo = diagnosticRun || (argc == 2 && !lstrcmpW(args[1], L"--self-test"));
     bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
     int length = argc - int(pipe);
+    unsigned threshold = 0;
+    if (length == 10 && !lstrcmpW(args[8], L"--stop-after") &&
+        (!lstrcmpW(args[7], L"--awe") || !lstrcmpW(args[7], L"--awe-renew"))) {
+        threshold = parse(args[9], 5);
+        if (threshold) length -= 2;
+    }
     SYSTEM_INFO system;
     GetSystemInfo(&system);
     unsigned count = system.dwNumberOfProcessors > 4 ? 4 : system.dwNumberOfProcessors;
@@ -518,6 +524,7 @@ int run(int argc, wchar_t** args) {
         passes = parse(args[4], 20);
         if (length >= 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
         if ((renew && passes < 2) || (awe && (automatic || mib > coverage::maxMiB))) passes = 0;
+        if (threshold && passes < threshold + 2) passes = 0;
     }
     bool adaptive = length == 6 && !lstrcmpW(args[5], L"--adaptive");
     bool diagnostic = adaptive || (length == 6 && !lstrcmpW(args[5], L"--fixed"));
@@ -529,7 +536,7 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]]").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5 (AWE only)]").send();
         Line().add("MemCore --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
@@ -556,6 +563,8 @@ int run(int argc, wchar_t** args) {
         return Stopped;
     Word size = demo ? 65536 : mib * MiB;
     coverage::Session physical{};
+    coverage::Growth growth;
+    unsigned stoppedAfter = 0;
     if (awe) {
         if (!coverage::enableLock()) { Line().add("privilege").send(); return Fault; }
         if (!physical.prepare(size, passes, renew, system.dwPageSize) ||
@@ -607,6 +616,11 @@ int run(int argc, wchar_t** args) {
                 status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, (renew || awe) ? pass : 0);
                 if (status != Passed) break;
                 if (awe && !physical.record(pass)) { status = Fault; break; }
+                if (awe && growth.stop(physical.seen.unique, threshold) && pass < passes) {
+                    stoppedAfter = pass;
+                    status = cancelled(pipe) ? Stopped : Plateau;
+                    break;
+                }
                 if (!renew && !awe) break;
             }
         }
@@ -621,6 +635,7 @@ int run(int argc, wchar_t** args) {
     else if (status == Mismatch)
         Line().add("mismatch").number(r.pass).number(r.kind).number(r.offset)
             .number(r.expected, 16).number(r.actual, 16).number(r.thread).number(r.phase).send();
+    else if (status == Plateau) Line().add("plateau").number(stoppedAfter).number(threshold).send();
     else if (renewalFailed) Line().add("renewal").send();
     else if (status == Pressure) Line().add("pressure").send();
     else Line().add(status == Passed ? "passed" : status == Stopped ? "stopped" : "fault").send();
