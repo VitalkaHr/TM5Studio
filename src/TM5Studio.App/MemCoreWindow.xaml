@@ -10,7 +10,7 @@
    <Button x:Name="SweepButton" DockPanel.Dock="Right" Width="158" Height="32" Content="Кэш и память" Click="OpenSweep" Foreground="#102A28" Background="#94D6FF"/>
    <Button x:Name="DiagnosticButton" DockPanel.Dock="Right" Width="145" Margin="0,0,8,0" Height="32" Content="Самодиагностика" Click="OpenDiagnostic"
      ToolTip="Проверка обнаружения искусственных ошибок в отдельном буфере 64 КиБ"/>
-   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α14</Run></TextBlock>
+   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α15</Run></TextBlock>
   </DockPanel>
   <TextBlock x:Name="Installed" TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,8"
     ToolTip="Оценка аппаратного резерва по разнице между установленной ОЗУ и памятью, видимой Windows. Эта область не тестируется."/>
@@ -51,6 +51,8 @@
    <TextBlock VerticalAlignment="Center" Text="Лимит ошибок" Margin="0,0,8,0"/>
    <TextBox x:Name="ErrorLimit" Text="1" MaxLength="4" Width="58" Height="28" VerticalContentAlignment="Center"
      HorizontalContentAlignment="Center" ToolTip="1–1000 несовпадений за весь запуск. Бенчмарк всегда останавливается при первом."/>
+   <CheckBox x:Name="Recheck" Foreground="#94D6FF" Margin="14,0,0,0" VerticalAlignment="Center"
+     Content="Перепроверить ×100" ToolTip="При ошибке 100 раз записать и сверить то же слово. Повторы не входят в лимит. Возможна работа через кэш."/>
    <TextBlock x:Name="ErrorCounter" VerticalAlignment="Center" Foreground="#FFD18B" Margin="12,0,0,0"/>
   </WrapPanel>
   <WrapPanel Margin="0,10,0,0">
@@ -106,7 +108,7 @@
   </UniformGrid>
   <DockPanel Margin="0,16,0,6">
    <TextBlock Text="История MemCore" FontWeight="SemiBold" DockPanel.Dock="Left"/>
-   <Button x:Name="EventsButton" DockPanel.Dock="Right" Content="Все ошибки" Padding="10,2" Visibility="Collapsed" Click="ShowEvents"/>
+   <Button x:Name="EventsButton" DockPanel.Dock="Right" Content="Анализ и отчёт" Padding="10,2" Visibility="Collapsed" Click="ShowEvents"/>
    <TextBlock x:Name="Notice" Foreground="#FFD18B" HorizontalAlignment="Right" TextWrapping="Wrap"/>
   </DockPanel>
   <DockPanel>

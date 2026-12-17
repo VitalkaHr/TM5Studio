@@ -61,7 +61,7 @@ public partial class MemCoreWindow : Window
     {
         InitializeComponent();
         fitContent = WindowFit.Attach(this, 465, 930, (w, _) => new Size(465,
-            (w < 610 ? 1060 : 930) + (StopPanel.Visibility == Visibility.Visible ? 52 : 0) +
+            (w < 700 ? 1080 : 930) + (StopPanel.Visibility == Visibility.Visible ? 52 : 0) +
             (GrowthPanel.Visibility == Visibility.Visible ? (w < 610 ? 180 : 138) : 0)));
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => UpdateMemory();
@@ -146,10 +146,14 @@ public partial class MemCoreWindow : Window
         applying = false;
     }
 
+    MemCoreTrace? trace;
+
     void RecordCpu()
     {
         if (!clock.IsRunning || sensors == null || (!sensors.Polling && temperatures.Count == 0)) return;
         var cpu = Sensors.CpuTemperature(sensors.Latest)?.Value;
+        if (sensors.Polling && sensors.Latest.Length > 0)
+            trace?.Sample(sensors.LastSampleTick, cpu, Sensors.RamTemperature(sensors.Latest));
         if (temperatures.Count == 512)
             for (int i = 510; i > 0; i -= 2) temperatures.RemoveAt(i);
         temperatures.Add(new(clock.ElapsedMilliseconds, cpu));
@@ -172,7 +176,7 @@ public partial class MemCoreWindow : Window
     {
         if (clock.IsRunning) return;
         var item = History.SelectedItem as MemCoreEntry;
-        EventsButton.Visibility = !busy && item?.Issues is { Length: > 0 and <= MemCoreErrors.Maximum }
+        EventsButton.Visibility = !busy && (item?.Diagnostic != null || item?.Issues is { Length: > 0 and <= MemCoreErrors.Maximum })
             ? Visibility.Visible : Visibility.Collapsed;
         CompareButton.IsEnabled = !busy && item?.Performance?.Valid == true;
         MapButton.IsEnabled = !busy && item?.HasMap == true;
@@ -183,26 +187,8 @@ public partial class MemCoreWindow : Window
 
     void ShowEvents(object sender, RoutedEventArgs e)
     {
-        if (busy || History.SelectedItem is not MemCoreEntry { Issues: { Length: > 0 and <= MemCoreErrors.Maximum } lines } item)
-            return;
-        var text = new System.Text.StringBuilder(item.Summary);
-        if (item.BitCounts is { Length: 64 }) text.AppendLine().AppendLine(MemCoreErrors.Describe(item.BitCounts));
-        for (int i = 0; i < lines.Length; ++i)
-        {
-            if (lines[i] is not { Length: <= 96 } line) continue;
-            text.AppendLine().AppendLine($"#{i + 1}  ·  {Finish(1, line, false).Detail}");
-        }
-        new Window
-        {
-            Owner = this, Title = "MemCore · Журнал несовпадений", WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = Math.Min(ActualWidth, 760), Height = Math.Min(ActualHeight, 620), Background = Background,
-            Content = new System.Windows.Controls.TextBox
-            {
-                IsReadOnly = true, Text = text.ToString(), TextWrapping = TextWrapping.Wrap, Padding = new Thickness(16),
-                VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
-                Background = HistoryDetails.Background, Foreground = HistoryDetails.Foreground, BorderThickness = new Thickness(0)
-            }
-        }.ShowDialog();
+        if (!busy && History.SelectedItem is MemCoreEntry item)
+            new ErrorAnalysisWindow(item) { Owner = this }.ShowDialog();
     }
 
     static (string Title, string Detail) Diagnose(string pass, string kind, string offset,
@@ -393,6 +379,8 @@ public partial class MemCoreWindow : Window
         int limit = 1, bool continuous = false)
     {
         var errors = new MemCoreErrors(limit, threads);
+        bool recheck = runs == 1 && Recheck.IsChecked == true;
+        trace = runs == 1 ? new MemCoreTrace(recheck) : null;
         var progress = new MemCoreProgress(passes, continuous);
         ErrorCounter.Text = $"Ошибок 0 / {limit}";
         var metrics = new MemCoreMetrics(passes);
@@ -403,7 +391,7 @@ public partial class MemCoreWindow : Window
         string mode = awe ? (renew ? "--awe-renew" : "--awe") : (renew ? "--renew" : "--report");
         if (threshold > 0) mode += $" --stop-after {threshold}";
         if (awe) mode += " --map";
-        if (limit > 1) mode += $" --max-errors {limit}";
+        if (trace != null) mode += $" --max-errors {limit} " + (recheck ? "--recheck" : "--trace");
         CoverageLabel.Text = awe ? "AWE · ожидание первого полного прохода…" : "Обычный буфер · физические страницы не отслеживаются.";
         MemCorePerformance? performance = null;
         int measuredSize = 0;
@@ -482,8 +470,9 @@ public partial class MemCoreWindow : Window
                 }
                 if (fields[0] is "issue" or "mismatch")
                 {
-                    if (activeBuffer == null || (fields[0] == "issue") != (limit > 1) ||
-                        !errors.Accept(line, progress, activeBuffer.MiB))
+                    if (activeBuffer == null || !(trace != null
+                            ? trace.Accept(fields, errors, progress, activeBuffer.MiB)
+                            : fields[0] == "mismatch" && errors.Accept(line, progress, activeBuffer.MiB)))
                         invalid = true;
                     ErrorCounter.Text = $"Ошибок {errors.Count} / {limit}";
                     continue;
@@ -506,6 +495,8 @@ public partial class MemCoreWindow : Window
                         invalid = true;
                         continue;
                     }
+                    if (!invalid && trace != null && k == 0 && phase == 1)
+                        trace.VerifiedBuffer = activeBuffer.Pass;
                     Bar.Value = (index * 100 + p) / runs;
                     Percent.Text = $"{Bar.Value} %";
                     if (RunButton.IsEnabled) Stage.Text = Label(continuous ? pass : progress.CurrentPass);
@@ -524,7 +515,7 @@ public partial class MemCoreWindow : Window
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
             if (errors.Count > 0 && worker.ExitCode == 1 && !invalid)
             {
-                if (limit == 1 && last == errors.Issues[0]) Stage.Text = "Обнаружено несовпадение";
+                if (limit == 1 && (last == errors.Issues[0] || last == "limit 1")) Stage.Text = "Обнаружено несовпадение";
                 else if (errors.Count == limit && last == $"limit {limit}") Stage.Text = "Достигнут лимит ошибок";
                 else if (errors.Count < limit && complete && last == $"errors {errors.Count}") Stage.Text = "Завершено с ошибками";
                 else if (coverage.ShouldStop && last == $"plateau-errors {errors.Count}") Stage.Text = "Нет новых страниц";
@@ -573,18 +564,20 @@ public partial class MemCoreWindow : Window
             performance = null;
             autoStopped = false;
             if (Stage.Text == "Завершено") Stage.Text = "Сбой протокола";
-            Stage.Text += $" · ошибок {errors.Count}";
+            Stage.Text += $" · {errors.Count} из {limit}";
             detail = $"Ошибок {errors.Count} из {limit}. Первое несовпадение\n" +
                 Finish(1, errors.Issues[0], false).Detail;
             Details.Text = detail + "\n" + MemCoreErrors.Describe(errors.Bits);
         }
         if (continuous) profile = "До остановки";
         if (continuous) Details.Text = $"Полных проходов — {progress.CompletedPasses}. " + Details.Text;
+        var diagnostic = trace?.Finish(progress.CompletedPasses);
+        trace = null;
         return new(started, clock.ElapsedMilliseconds, requested, continuous ? progress.CompletedPasses : passes,
             Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, detail,
             profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance, runs == 1 ? buffers.Allocations.ToArray() : null,
             performance != null || autoStopped ? coverage.Result : null, threshold, autoStopped, errors.First,
-            limit, continuous, errors.Count > 0 ? errors.Issues.ToArray() : null, errors.Count > 0 ? errors.Bits : null);
+            limit, continuous, errors.Count > 0 ? errors.Issues.ToArray() : null, errors.Count > 0 ? errors.Bits : null, diagnostic);
     }
 
     void OpenMap(object sender, RoutedEventArgs e)

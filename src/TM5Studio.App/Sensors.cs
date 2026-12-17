@@ -9,6 +9,7 @@ namespace Studio;
 
 public record Reading(string Id, string Device, string Name, string Unit, double Value)
 {
+    public bool IsRam { get; init; }
     public bool? IsCpu { get; init; }
 }
 public static class Sensors
@@ -27,6 +28,13 @@ public static class Sensors
         }
         return null;
     }
+
+    internal static double? RamTemperature(Reading[] samples) =>
+        samples.Where(s => s.Unit == "°C" && s.Value is > 0 and < 150 &&
+            (s.IsRam ||
+             s.Name.StartsWith("DIMM", StringComparison.OrdinalIgnoreCase) ||
+             s.Name.StartsWith("DRAM", StringComparison.OrdinalIgnoreCase)))
+            .Max(s => (double?)s.Value);
 
     public static bool PawnPresent()
     {
@@ -78,7 +86,7 @@ public static class Sensors
                     SensorType.Voltage when v > 0 => "В",
                     _ => ""
                 };
-                if (unit != "") rows.Add(new(s.Identifier.ToString(), hw.Name, s.Name, unit, v) { IsCpu = hw.HardwareType == HardwareType.Cpu });
+                if (unit != "") rows.Add(new(s.Identifier.ToString(), hw.Name, s.Name, unit, v) { IsCpu = hw.HardwareType == HardwareType.Cpu, IsRam = hw.HardwareType == HardwareType.Memory });
             }
         }
         catch (Exception) {/* Keep other sensor groups available if one provider fails. */}

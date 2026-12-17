@@ -118,6 +118,22 @@ bool avxAvailable() {
 constexpr unsigned maxErrors = 1000;
 Result issues[maxErrors];
 unsigned errorLimit, errorCount, emitted;
+bool trace, recheck;
+struct Observation { Word tick; unsigned trials, hits; };
+Observation observations[maxErrors];
+
+// Only the owning worker touches this word. Restore it before the algorithm
+// resumes (including the write half of a March read-modify-write phase).
+void verifyWord(volatile Word* address, Word expected, Observation& observation) {
+    const Word saved = *address;
+    for (unsigned n = 0; n < 100 && !cancelled(false); ++n) {
+        *address = expected;
+        _mm_mfence();
+        if (*address != expected) ++observation.hits;
+        ++observation.trials;
+    }
+    *address = saved;
+}
 
 bool mismatch(Job& j, Word i, Word actual, Word expected) {
     Result event{j.pass, j.kind, i * sizeof(Word), expected, actual, unsigned(&j - jobs) + 1, j.phase};
@@ -127,6 +143,10 @@ bool mismatch(Job& j, Word i, Word actual, Word expected) {
             if (slot >= errorLimit) return true;
         } while (!__atomic_compare_exchange_n(&errorCount, &slot, slot + 1, false,
                                                __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+        if (trace) {
+            observations[slot] = {GetTickCount64(), 0, 0};
+            if (recheck) verifyWord(j.data + i, expected, observations[slot]);
+        }
         issues[slot] = event;
         if (slot + 1 < errorLimit) return false;
     } else j.failure = event;
@@ -408,9 +428,14 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
             if (jobs[n].failure.pass) { result = jobs[n].failure; result.thread = n + 1; return Mismatch; }
         while (!demo && emitted < errorCount) {
             const auto& e = issues[emitted++];
-            if (!Line().add("issue").number(e.pass).number(e.kind).number(e.offset)
-                .number(e.expected, 16).number(e.actual, 16).number(e.thread).number(e.phase).send())
-                return Stopped;
+            Line line;
+            line.add("issue").number(e.pass).number(e.kind).number(e.offset)
+                .number(e.expected, 16).number(e.actual, 16).number(e.thread).number(e.phase);
+            if (trace) {
+                const auto& obs = observations[emitted - 1];
+                line.number(obs.tick).number(obs.trials).number(obs.hits);
+            }
+            if (!line.send()) return Stopped;
         }
         if (errorLimit && errorCount == errorLimit) return Mismatch;
         if (pressure) return Pressure;
@@ -458,16 +483,19 @@ bool selfTest(unsigned count, bool avx, Result& r) {
             r.kind != k || r.phase != detection || (r.actual ^ r.expected) != 1) return false;
     }
     Probe burst{0, (1ull << 63) | 1};
+    trace = recheck = true;
     errorLimit = count * 4 + 1;
     for (unsigned k = 0; k < kinds; ++k) {
         errorCount = 0;
         if (scan(count, 1, avx, false, r, true, k, 1, &burst) != Passed ||
             errorCount != count * 4) return false;
         for (unsigned n = 0; n < errorCount; ++n)
-            if ((issues[n].actual ^ issues[n].expected) != burst.mask) return false;
+            if (observations[n].trials != 100 || observations[n].hits ||
+                (issues[n].actual ^ issues[n].expected) != burst.mask) return false;
         if (scan(count, 1, avx, false, r, true, k, 1, &burst, 2) != Mismatch ||
             errorCount != errorLimit || issues[errorLimit-1].pass != 2) return false;
     }
+    trace = recheck = false;
     errorLimit = errorCount = 0;
     return true;
 }
@@ -548,11 +576,15 @@ int run(int argc, wchar_t** args) {
     bool demo = diagnosticRun || (argc == 2 && !lstrcmpW(args[1], L"--self-test"));
     bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
     int length = argc - int(pipe);
+    recheck = length >= 11 && !lstrcmpW(args[length-1], L"--recheck");
+    trace = recheck || (length >= 11 && !lstrcmpW(args[length-1], L"--trace"));
+    if (trace) --length;
     if (length >= 10 && !lstrcmpW(args[length-2], L"--max-errors")) {
         errorLimit = parse(args[length-1], maxErrors);
         if (!errorLimit) { Line().add("MemCore --max-errors 1..1000").send(); return Invalid; }
         length -= 2;
     }
+    if (trace && !errorLimit) { Line().add("MemCore trace requires --max-errors").send(); return Invalid; }
     bool map = (length == 9 || length == 11) && !lstrcmpW(args[length-1], L"--map") &&
         (!lstrcmpW(args[7], L"--awe") || !lstrcmpW(args[7], L"--awe-renew"));
     if (map) --length;
@@ -589,8 +621,8 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5] [--map] [--max-errors 1..1000]").send();
-        Line().add("MemCore --mib MiB --passes continuous --threads N --report [--max-errors 1..1000]").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5] [--map] [--max-errors 1..1000 [--trace|--recheck]]").send();
+        Line().add("MemCore --mib MiB --passes continuous --threads N --report [--max-errors 1..1000 [--trace|--recheck]]").send();
         Line().add("MemCore --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }

@@ -5,6 +5,7 @@ partial class Tests
     static void CheckMemCorePlan()
     {
         CheckCoverage();
+        CheckAnalysis();
         var stream = new MemCoreProgress(1, true);
         var errors = new MemCoreErrors(2, 3);
         Check(!errors.Accept("issue 1 0 0 0 1 1 1", stream, 1)

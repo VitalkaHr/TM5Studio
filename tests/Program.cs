@@ -189,6 +189,24 @@ partial class Tests
         Save(preview, "research/memcore/window-example.png");
         var fault = BufferFault.Parse("mismatch 2 6 1740800 FF 00 1 3", 2, 4);
         var demoTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var sample = DiagnosticExample();
+        var reportWindow = new ErrorAnalysisWindow(sample);
+        reportWindow.Show();
+        reportWindow.Pages.SelectedIndex = 1;
+        reportWindow.UpdateLayout();
+        Check(reportWindow.Cells.Children.Count == 64 && reportWindow.Bits.Children.Count == 64 &&
+            reportWindow.Region.Text.Contains("Ошибок 5") && reportWindow.Timeline.Text.Contains("87 / 100"),
+            "analysis heatmap, bit chart and timeline");
+        Save(reportWindow, "research/memcore/analysis-example.png");
+        ((Button)reportWindow.Cells.Children[63]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(reportWindow.Region.Text.Contains("№ 64"), "select error region");
+        reportWindow.Pages.SelectedIndex = 2;
+        reportWindow.UpdateLayout();
+        Save(reportWindow, "research/memcore/bits-example.png");
+        reportWindow.Pages.SelectedIndex = 0;
+        reportWindow.UpdateLayout();
+        Save(reportWindow, "research/memcore/report-example.png");
+        reportWindow.Close();
         var faultView = new MemoryMapWindow(new MemCoreEntry(demoTime, 0,
             "4", 3, "4 МиБ", "", 38, "Искусственное несовпадение", "", Fault: fault));
         faultView.Show();

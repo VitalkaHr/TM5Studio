@@ -9,7 +9,8 @@ internal sealed record MemCoreEntry(DateTimeOffset Started, long ElapsedMs,
     RatePoint[]? Rates = null, HeatPoint[]? Heat = null, int? AlgorithmCount = null,
     MemCorePerformance? Performance = null, BufferAllocation[]? Buffers = null, PhysicalCoverage? Coverage = null,
     int StopAfter = 0, bool AutoStopped = false, BufferFault? Fault = null,
-    int ErrorLimit = 1, bool Continuous = false, string[]? Issues = null, int[]? BitCounts = null)
+    int ErrorLimit = 1, bool Continuous = false, string[]? Issues = null, int[]? BitCounts = null,
+    DiagnosticRun? Diagnostic = null)
 {
     internal bool HasMap => Coverage?.HasMap == true || Fault?.Valid == true;
     public string Summary => $"{Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {Profile}   ·   {Title}   ·   {Percent}%";
@@ -45,7 +46,7 @@ internal sealed class MemCoreHistory(string folder)
             MemCoreEntry? entry;
             try
             {
-                if (new FileInfo(path).Length > 192 * 1024) continue;
+                if (new FileInfo(path).Length > 320 * 1024) continue;
                 entry = JsonSerializer.Deserialize<MemCoreEntry>(File.ReadAllText(path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

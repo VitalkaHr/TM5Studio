@@ -12,6 +12,7 @@ public sealed class SensorMonitor
     internal SensorMonitor(Func<ProcessStartInfo, Process> launch) => this.launch = launch;
     CancellationTokenSource? active;
     public bool Polling => active != null;
+    internal long LastSampleTick { get; private set; }
     public Reading[] Latest { get; private set; } = [];
     public string Status { get; private set; } = "";
     public event Action? Changed;
@@ -48,6 +49,7 @@ public sealed class SensorMonitor
             while (await input.ReadLineAsync(cancel.Token) is string line)
             {
                 cancel.CancelAfter(TimeSpan.FromSeconds(30));
+                LastSampleTick = MemCoreTrace.GetTickCount64();
                 Latest = JsonSerializer.Deserialize<Reading[]>(line) ?? [];
                 Status = "";
                 Changed?.Invoke();

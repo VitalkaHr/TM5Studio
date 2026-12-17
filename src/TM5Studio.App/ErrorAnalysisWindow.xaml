@@ -1,0 +1,49 @@
+<Window x:Class="Studio.ErrorAnalysisWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="MemCore · Анализ и отчёт" Width="790" Height="700" WindowStartupLocation="CenterOwner"
+ Background="#0C1119" Foreground="#F1F5FC" FontFamily="Segoe UI" FontSize="14">
+ <Window.Resources>
+  <Style TargetType="TextBox">
+   <Setter Property="Background" Value="#161F2D"/>
+   <Setter Property="Foreground" Value="#DEE9F7"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="IsReadOnly" Value="True"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="Padding" Value="12"/>
+   <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+  </Style>
+ </Window.Resources>
+ <Border Padding="20">
+  <DockPanel>
+   <StackPanel DockPanel.Dock="Top">
+    <TextBlock Text="Анализ памяти" FontSize="23" FontWeight="SemiBold"/>
+    <TextBlock x:Name="Caption" Foreground="#94D6FF" TextWrapping="Wrap" Margin="0,6,0,14"/>
+   </StackPanel>
+   <TabControl x:Name="Pages" Background="#161F2D" BorderThickness="0" Padding="6" Foreground="#102A28">
+    <TabItem Header="Заключение" Padding="10,6">
+     <TextBox x:Name="Report"/>
+    </TabItem>
+    <TabItem Header="Карта ошибок" Padding="10,6">
+     <DockPanel Margin="6">
+      <ComboBox x:Name="Buffers" DockPanel.Dock="Top" Height="30" VerticalContentAlignment="Center"/>
+      <TextBlock DockPanel.Dock="Top" Margin="0,8" Foreground="#DEE9F7" TextWrapping="Wrap"
+       Text="Серый — сверка не подтверждена, зелёный — участок прошёл хотя бы одну полную сверку без ошибок. Жёлтый — 1 ошибка, оранжевый — 2–4, красный — от 5. Выберите участок."/>
+      <UniformGrid x:Name="Cells" Rows="8" Columns="8" DockPanel.Dock="Top" Height="248"/>
+      <TextBox x:Name="Region" Margin="0,6,0,0" MinHeight="90"/>
+     </DockPanel>
+    </TabItem>
+    <TabItem Header="64 бита" Padding="10,6">
+     <DockPanel Margin="8">
+      <TextBlock DockPanel.Dock="Top" x:Name="BitSummary" Foreground="#DEE9F7" TextWrapping="Wrap"/>
+      <TextBlock DockPanel.Dock="Top" Margin="0,8" Foreground="#DEE9F7">Позиция    <Run Foreground="#67E1BF">0 → 1</Run>    <Run Foreground="#FFAA82">1 → 0</Run>    ·    Число изменений</TextBlock>
+      <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Bits"/></ScrollViewer>
+     </DockPanel>
+    </TabItem>
+    <TabItem Header="Хронология" Padding="10,6">
+     <TextBox x:Name="Timeline"/>
+    </TabItem>
+   </TabControl>
+  </DockPanel>
+ </Border>
+</Window>
