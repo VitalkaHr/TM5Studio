@@ -70,10 +70,13 @@ if ($Smoke) {
         @($adaptive -like 'point *').Count -ne 9) { throw 'Incomplete adaptive sweep' }
     Write-Output 'OK adaptive sweep'
     foreach ($threads in 1,3,16) {
-        $lines = & $Exe --mib 1 --passes 2 --threads $threads
-        if ($LASTEXITCODE -or $lines[0] -notmatch "^config (AVX2|SSE2) 1 $threads$" -or
-            $lines[-1] -ne 'passed' -or @($lines -like 'speed *').Count -ne 22) {
-            throw "Unexpected session for $threads threads"
+        $lines = @(& $Exe --mib 1 --passes 2 --threads $threads)
+        $exitCode = $LASTEXITCODE
+        $speedCount = @($lines -like 'speed *').Count
+        if ($exitCode -or $lines.Count -eq 0 -or $lines[0] -notmatch "^config (AVX2|SSE2) 1 $threads$" -or
+            $lines[-1] -ne 'passed' -or $speedCount -ne 22) {
+            $reply = if ($lines.Count) { "first='$($lines[0])' last='$($lines[-1])'" } else { 'no output' }
+            throw "Unexpected session for $threads threads, exit=$exitCode speed=$speedCount/22 $reply"
         }
         $steps = @($lines -like 'progress *')
         $metrics = @($lines -like 'metric *')
