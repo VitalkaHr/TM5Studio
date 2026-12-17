@@ -24,7 +24,7 @@ foreach ($invalid in '0','3','6','-1','abc') {
     Test-MemCoreCommand @('--mib','1','--passes','4','--threads','1','--awe','--stop-after',$invalid) 4 'MemCore *'
 }
 Test-MemCoreCommand @('--mib','auto','--passes','1','--threads','1','--awe') 4 'MemCore *'
-Test-MemCoreCommand @('--mib','257','--passes','1','--threads','1','--awe') 4 'MemCore *'
+Test-MemCoreCommand @('--mib','1025','--passes','1','--threads','1','--awe') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','1','--threads','1','--awe-renew') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','1','--threads','3','--renew') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','2','--threads','3','--unknown') 4 'MemCore *'
@@ -37,6 +37,9 @@ try {
     Test-MemCoreCommand @('--mib','1','--passes','1') 3 'busy'
     Test-MemCoreCommand @('--sweep','1') 3 'busy'
     Test-MemCoreCommand @('--diagnose') 3 'busy'
+    foreach ($size in '512','1024') {
+        Test-MemCoreCommand @('--mib',$size,'--passes','20','--threads','2','--awe-renew','--map') 3 'busy'
+    }
     Test-MemCoreCommand @('--mib','8192','--passes','1') 3 'busy'
     Test-MemCoreCommand @('--mib','auto','--passes','1','--threads','2') 3 'busy'
 } finally { $mutex.Dispose() }

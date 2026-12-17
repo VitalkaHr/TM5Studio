@@ -39,9 +39,20 @@ public partial class MemCoreWindow : Window
         Reserve.Text = Size(activeBuffer?.Reserve ?? budget.Reserve);
         if (activeBuffer is { } buffer)
             Capacity.Text = $"Буфер {buffer.Pass}   ·   {100.0 * buffer.MiB / state.Total:F1} % памяти Windows   ·   проверяется только выделенный буфер";
+        else if (!busy && CurrentAweBudget(state) is { } awe)
+        {
+            Reserve.Text = Size(awe.Reserve);
+            Capacity.Text = awe.Describe((int)Memory.SelectedItem);
+        }
         else
             Capacity.Text = $"Лимит теста сейчас {Size(budget.Limit)}   ·   свободный лимит выделения {Size(state.CommitFree)}";
     }
+
+    AweBudget? CurrentAweBudget(MemoryState state) =>
+        Awe.IsChecked == true && Memory.SelectedItem is int size && size <= PhysicalCoverage.LimitMiB
+            ? AweBudget.Calculate(state, size, Renew.IsChecked == true ? Math.Max(1, Passes.SelectedIndex + 1) : 1,
+                Environment.SystemPageSize)
+            : null;
 
     void OpenDiagnostic(object sender, RoutedEventArgs e)
     {
@@ -61,7 +72,7 @@ public partial class MemCoreWindow : Window
     {
         InitializeComponent();
         fitContent = WindowFit.Attach(this, 465, 970, (w, _) => new Size(465,
-            (w < 700 ? 1120 : 970) + (StopPanel.Visibility == Visibility.Visible ? 52 : 0) +
+            (w < 700 ? 1120 : 970) + (StopPanel.Visibility == Visibility.Visible ? (w < 700 ? 125 : 87) : 0) +
             (GrowthPanel.Visibility == Visibility.Visible ? (w < 610 ? 180 : 138) : 0)));
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => UpdateMemory();
@@ -75,7 +86,12 @@ public partial class MemCoreWindow : Window
         sweepFolder = Path.Combine(folder, "Sweeps");
         RefreshHistory();
         Memory.ItemsSource = new object[] { 1, 4, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, "Авто" };
-        Memory.SelectionChanged += (_, _) => UpdateAwe();
+        Memory.SelectionChanged += (_, _) =>
+        {
+            // Increasing a previously enabled buffer must not silently lock more than 256 MiB.
+            if (Memory.SelectedItem is int size && size > AweBudget.ExtendedAbove) Awe.IsChecked = false;
+            UpdateAwe();
+        };
         Awe.Checked += (_, _) => UpdateAwe();
         Awe.Unchecked += (_, _) => UpdateAwe();
         Memory.SelectedItem = 64;
@@ -84,11 +100,14 @@ public partial class MemCoreWindow : Window
         Renew.Checked += (_, _) =>
         {
             if (Passes.SelectedIndex == 0) Passes.SelectedIndex = 1;
+            UpdateMemory();
         };
+        Renew.Unchecked += (_, _) => UpdateMemory();
         Passes.SelectionChanged += (_, _) =>
         {
             if (Passes.SelectedIndex == 0) Renew.IsChecked = false;
             UpdateStopOptions();
+            UpdateMemory();
         };
         Continuous.Checked += (_, _) => UpdateContinuous();
         Continuous.Unchecked += (_, _) => UpdateContinuous();
@@ -128,11 +147,12 @@ public partial class MemCoreWindow : Window
         Awe.IsEnabled = Continuous.IsChecked != true && Memory.SelectedItem is int size && size <= PhysicalCoverage.LimitMiB;
         if (!Awe.IsEnabled) Awe.IsChecked = false;
         UpdateStopOptions();
+        UpdateMemory();
         CoverageLabel.Text = Continuous.IsChecked == true
             ? "Один буфер до остановки или лимита ошибок. Процент за текущий проход."
             : Awe.IsChecked == true
             ? "AWE заблокирует буфер на время проверки. Нужно право блокировки страниц."
-            : "Для учёта уникальных страниц выберите до 256 МиБ и включите AWE.";
+            : "Для учёта уникальных страниц выберите до 1024 МиБ и включите AWE.";
     }
 
     readonly string planFolder;
@@ -276,6 +296,7 @@ public partial class MemCoreWindow : Window
             (2, ["stopped"]) => ("Остановлено", "Проверка прервана до завершения."),
             (3, ["busy"]) => ("Запуск отменён", "Закройте другой тест TM5 или MemCore и повторите попытку."),
             (3, ["privilege"]) => ("AWE недоступен", "Нет права блокировки страниц. Отключите AWE для обычного теста. Настройки Windows не менялись."),
+            (3, ["awe-budget"]) => ("Недостаточный запас для AWE", "Не удалось подтвердить запас памяти и лимит выделения. Уменьшите буфер или число смен буфера."),
             (3, ["awe-allocation"]) => ("Не удалось выделить страницы AWE", "Уменьшите объём или отключите AWE для обычного теста."),
             (3, ["renewal"]) => ("Не удалось выделить новый буфер", "Предыдущий буфер освобождён. Проверьте запас памяти или уменьшите объём."),
             (3, ["memory" or "allocation"]) => ("Недостаточно памяти", "Уменьшите объём. Резерв при старте — 25 %, минимум 512 МиБ."),
@@ -314,6 +335,14 @@ public partial class MemCoreWindow : Window
         if (!benchmark && selectedPlan.Has(15) && Threads.SelectedIndex == 0)
         {
             Stage.Text = "Для Cross Check нужны минимум два потока";
+            return;
+        }
+        if (!benchmark && Awe.IsChecked == true &&
+            (MemoryState.Read() is not { } state || CurrentAweBudget(state) is not { } budget ||
+             budget.Limit < (int)Memory.SelectedItem))
+        {
+            (Stage.Text, Details.Text) = Finish(3, "awe-budget", false);
+            UpdateMemory();
             return;
         }
         PlanButton.IsEnabled = ErrorOptions.IsEnabled = false;
@@ -361,6 +390,7 @@ public partial class MemCoreWindow : Window
             Renew.IsEnabled = Continuous.IsChecked != true;
             DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = SweepButton.IsEnabled = true;
             RunButton.Content = "Запустить";
+            UpdateMemory();
             UpdateHint();
             SelectedHistory();
             if (closeAfterStop) Close();

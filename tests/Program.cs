@@ -224,16 +224,16 @@ partial class Tests
             StopAfter: 2, AutoStopped: true));
         var preview = new MemCoreWindow(previewFolder);
         preview.Show();
+        preview.Renew.IsChecked = true;
+        preview.Memory.SelectedItem = 1024;
+        preview.Awe.IsChecked = true;
+        preview.Passes.SelectedItem = 8;
+        preview.StopAfter.SelectedIndex = 2;
         preview.Installed.Text = "Пример   ·   установлено 16 384 МиБ   ·   Windows 16 128 МиБ   ·   аппаратный резерв ≈ 256 МиБ";
         preview.Used.Text = "8 192 МиБ";
         preview.Available.Text = "7 936 МиБ";
         preview.Reserve.Text = "1 984 МиБ";
-        preview.Capacity.Text = "Лимит теста сейчас 5 952 МиБ   ·   свободный лимит выделения 12 288 МиБ";
-        preview.Renew.IsChecked = true;
-        preview.Memory.SelectedItem = 4;
-        preview.Awe.IsChecked = true;
-        preview.Passes.SelectedItem = 8;
-        preview.StopAfter.SelectedIndex = 2;
+        preview.Capacity.Text = AweBudget.Calculate(new(16128, 7936, 12288), 1024, 8, 4096).Describe(1024);
         Check(preview.GrowthBars.Children.Count == 5 && preview.GrowthDetail.Text.Contains("2 из 2"),
             "growth plot with mixed gains and repeats");
         preview.UpdateLayout();

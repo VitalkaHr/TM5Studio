@@ -341,11 +341,13 @@ void closeTeam(unsigned count) {
     }
 }
 
+unsigned pressureFloorMiB = 256;
+
 bool lowMemory() {
     MEMORYSTATUSEX stats;
     stats.dwLength = sizeof stats;
-    return !GlobalMemoryStatusEx(&stats) || stats.ullAvailPhys < 256 * MiB ||
-           stats.ullAvailPageFile < 256 * MiB;
+    return !GlobalMemoryStatusEx(&stats) || stats.ullAvailPhys < pressureFloorMiB * MiB ||
+           stats.ullAvailPageFile < pressureFloorMiB * MiB;
 }
 
 // Independent postconditions for the synthetic run only. In particular, verify
@@ -705,8 +707,6 @@ int run(int argc, wchar_t** args) {
         }
     }
     bool avx = avxAvailable();
-    if (customPlan && (!report || !planMask || !seed || ((planMask & (1u << cross)) && count < 2) ||
-        (fadeSeconds != 10 && fadeSeconds != 60 && fadeSeconds != 300))) passes = 0;
     if (!demo && !measuring && !Line().add(avx ? "config AVX2" : "config SSE2").number(mib).number(count).send())
         return Stopped;
     Word size = demo ? 65536 : mib * MiB;
@@ -714,12 +714,23 @@ int run(int argc, wchar_t** args) {
     coverage::Growth growth;
     unsigned stoppedAfter = 0;
     if (awe) {
-        if (!coverage::enableLock()) { Line().add("privilege").send(); return Fault; }
-        if (!physical.prepare(size, passes, renew, system.dwPageSize) ||
-            mib > availableMiB(reserved) || !physical.acquire()) {
-            physical.close();
-            Line().add("awe-allocation").send();
+        auto page = system.dwPageSize;
+        MEMORYSTATUSEX stats;
+        stats.dwLength = sizeof stats;
+        if (page < 4096 || MiB % page || !GlobalMemoryStatusEx(&stats) ||
+            !coverage::fits(unsigned((stats.ullAvailPhys < stats.ullAvailPageFile
+                ? stats.ullAvailPhys : stats.ullAvailPageFile) / MiB),
+                size / page, page, renew ? passes : 1, reserved)) {
+            Line().add("awe-budget").send();
             return Fault;
+        }
+        if (mib > coverage::extendedAbove) pressureFloorMiB = 512;
+        if (!coverage::enableLock()) { Line().add("privilege").send(); return Fault; }
+        Status initial = physical.prepare(size, passes, renew, page) ? physical.acquire(pipe, reserved) : Fault;
+        if (initial != Passed) {
+            if (!physical.close()) initial = Fault;
+            Line().add(initial == Stopped ? "stopped" : initial == Pressure ? "awe-budget" : "awe-allocation").send();
+            return initial == Stopped ? Stopped : Fault;
         }
     }
     auto data = awe ? physical.window : static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
@@ -753,8 +764,12 @@ int run(int argc, wchar_t** args) {
                     if (!mib || mib > available) { renewalFailed = true; status = Fault; break; }
                     if (cancelled(pipe)) { status = Stopped; break; }
                     size = mib * MiB;
-                    data = awe ? (physical.acquire() ? physical.window : nullptr) :
-                        static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+                    if (awe) {
+                        if (reserved < coverage::reserveFloor(size)) reserved = coverage::reserveFloor(size);
+                        status = physical.acquire(pipe, reserved);
+                        if (status != Passed) { renewalFailed = status == Fault; break; }
+                        data = physical.window;
+                    } else data = static_cast<Word*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
                     if (!data) { renewalFailed = true; status = Fault; break; }
                     if (!partition(data, size / sizeof(Word), count)) { status = Fault; break; }
                 }
@@ -763,7 +778,8 @@ int run(int argc, wchar_t** args) {
                 }
                 status = scan(count, passes, avx, pipe, r, false, allKinds, 1, nullptr, (continuous || renew || awe) ? pass : 0, continuous);
                 if (status != Passed) break;
-                if (awe && !physical.record(pass, map)) { status = Fault; break; }
+                if (awe) status = physical.record(pass, map, pipe);
+                if (status != Passed) break;
                 if (awe && growth.stop(physical.seen.unique, threshold) && pass < passes) {
                     stoppedAfter = pass;
                     status = cancelled(pipe) ? Stopped : Plateau;
@@ -790,7 +806,7 @@ int run(int argc, wchar_t** args) {
             .number(r.expected, 16).number(r.actual, 16).number(r.thread).number(r.phase).send();
     else if (status == Plateau) Line().add("plateau").number(stoppedAfter).number(threshold).send();
     else if (renewalFailed) Line().add("renewal").send();
-    else if (status == Pressure) Line().add("pressure").send();
+    else if (status == Pressure) Line().add(awe ? "awe-budget" : "pressure").send();
     else Line().add(status == Passed ? "passed" : status == Stopped ? "stopped" : "fault").send();
     return status == Pressure ? Fault : status;
 }

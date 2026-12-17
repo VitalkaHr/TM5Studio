@@ -4,7 +4,7 @@ namespace Studio;
 internal sealed record PhysicalCoverage(int PageBytes, long WindowsBytes, int PagesPerPass, int[] UniqueByPass,
     int[][]? NewPages = null)
 {
-    internal const int LimitMiB = 256;
+    internal const int LimitMiB = 1024;
     internal const int Cells = 128;
     internal int Boundary(int cell) => cell * PagesPerPass / Cells;
     internal int CellPages(int cell) => Boundary(cell + 1) - Boundary(cell);

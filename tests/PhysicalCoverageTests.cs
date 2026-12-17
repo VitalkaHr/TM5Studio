@@ -8,6 +8,22 @@ partial class Tests
 {
     static void CheckCoverage()
     {
+        Check(AweBudget.Calculate(new(8192, 2178, 4096), 1024, 20, 4096) ==
+            new AweBudget(1024, 130, 1024, 8192) &&
+            AweBudget.Calculate(new(8192, 4096, 2177), 1024, 20, 4096).Limit == 1023 &&
+            AweBudget.Calculate(new(8192, 4096, 8192), 1024, 1, 4096).Metadata == 6 &&
+            AweBudget.Calculate(new(8192, 3072, 8192), 512, 20, 4096).Metadata == 65 &&
+            AweBudget.Calculate(new(4096, 2048, 2048), 256, 20, 4096).Reserve == 512, "AWE metadata and reserve budget");
+        var large = new CoverageSession(true, true, 20, map: true);
+        for (int pass = 1; pass <= 20; ++pass)
+        {
+            string[] frame = ["coverage", pass.ToString(), "4096", "262144", (pass * 262144).ToString(),
+                "34359738368", .. Enumerable.Repeat("2048", 128)];
+            if (!large.Accept(frame, pass, new(pass, 1024, 1024))) throw new Exception("extended AWE map");
+        }
+        Check(large.Complete && large.Result is { HasMap: true } result &&
+            result.Boundary(128) == 262144 && result.UniqueByPass[^1] == 5242880 &&
+            !(result with { PagesPerPass = 262400, UniqueByPass = [262400] }).Valid, "AWE 20 GiB logical map and upper bound");
         var session = new CoverageSession(true, true, 3);
         BufferAllocation Buffer(int pass) => new(pass, 4, 512);
         string[] Row(int pass, int unique) =>
@@ -70,6 +86,16 @@ partial class Tests
         dialog.Awe.IsChecked = true;
         dialog.Memory.SelectedItem = "Авто";
         Check(!dialog.Awe.IsEnabled && dialog.Awe.IsChecked == false, "no automatic AWE");
+        dialog.Memory.SelectedItem = 512;
+        Check(dialog.Awe.IsEnabled && dialog.Awe.IsChecked == false, "512 MiB explicit choice");
+        dialog.Awe.IsChecked = true;
+        dialog.Memory.SelectedItem = 1024;
+        Check(dialog.Awe.IsEnabled && dialog.Awe.IsChecked == false, "1024 MiB explicit choice");
+        dialog.Passes.SelectedItem = 20;
+        dialog.Renew.IsChecked = dialog.Awe.IsChecked = true;
+        Check(dialog.Capacity.Text.Contains("130") && dialog.Capacity.Text.Contains("AWE"), "live 1 GiB estimate without allocation");
+        dialog.Memory.SelectedItem = 2048;
+        Check(!dialog.Awe.IsEnabled && dialog.Awe.IsChecked == false, "larger allocation cannot enable AWE");
         dialog.Memory.SelectedItem = 4;
         dialog.Threads.SelectedItem = 2;
         dialog.Passes.SelectedItem = 3;

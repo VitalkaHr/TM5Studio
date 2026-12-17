@@ -19,6 +19,30 @@ internal sealed record MemoryBudget(int Used, int Available, int Reserve, int Li
     }
 }
 
+// Match the native hash table and PFN array, rounding their combined
+// footprint up to whole MiB. The engine rechecks before each allocation.
+internal sealed record AweBudget(int Reserve, int Metadata, int Limit, int MaxCoverage)
+{
+    internal const int ExtendedAbove = 256;
+    internal static AweBudget Calculate(MemoryState state, int mib, int allocations, int pageBytes)
+    {
+        if (mib is < 1 or > PhysicalCoverage.LimitMiB || allocations is < 1 or > 20 ||
+            pageBytes < 4096 || 1048576 % pageBytes != 0) throw new ArgumentOutOfRangeException();
+        int free = Math.Min(state.Available, state.CommitFree);
+        int reserve = Math.Max(mib > ExtendedAbove ? 1024 : 512, free / 4);
+        int pages = mib * 1048576 / pageBytes;
+        int slots = 1;
+        while (slots < 2 * pages * allocations) slots *= 2;
+        int metadata = ((slots + pages) * sizeof(ulong) + 1048575) / 1048576;
+        return new(reserve, metadata, Math.Max(0, free - reserve - metadata),
+            Math.Min(state.Total, mib * allocations));
+    }
+
+    internal string Describe(int mib) => (mib > Limit ? $"Не хватает {mib - Limit:N0} МиБ. " : "") +
+        $"AWE · блокировка {mib:N0} МиБ · учёт до {Metadata:N0} МиБ · резерв {Reserve:N0} МиБ" +
+        $"\nТеоретический охват до {MaxCoverage:N0} МиБ. Windows может вернуть те же страницы.";
+}
+
 internal sealed record BufferAllocation(int Pass, int MiB, int Reserve);
 
 internal sealed class BufferSession(bool renew, int passes, bool automatic)

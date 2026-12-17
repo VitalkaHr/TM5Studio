@@ -1,13 +1,33 @@
 // Optional AWE mode. Keep the system's PFN array intact and process-local.
 // Count identities only after a complete, successful pass.
 namespace coverage {
-constexpr unsigned maxMiB = 256;
+constexpr unsigned maxMiB = 1024;
+constexpr unsigned extendedAbove = 256;
+constexpr unsigned maxBatchMiB = 16;
 constexpr unsigned cells = 128;
 
 Word slotCount(Word pages, unsigned allocations) {
     Word capacity = 1;
     while (capacity < 2 * pages * allocations) capacity *= 2;
     return capacity;
+}
+
+// The table is committed before the AWE window. Budget its entire size,
+// including slots that have not yet been touched. Round up to whole MiB.
+unsigned overhead(Word pages, unsigned allocations) {
+    return unsigned((slotCount(pages, allocations) * sizeof(Word) +
+        pages * sizeof(ULONG_PTR) + MiB - 1) / MiB);
+}
+
+unsigned reserveFloor(Word bytes) {
+    return bytes > extendedAbove * MiB ? 1024 : 512;
+}
+
+bool fits(unsigned freeMiB, Word pages, Word pageSize, unsigned allocations, unsigned& reserve) {
+    reserve = freeMiB / 4;
+    unsigned floor = reserveFloor(pages * pageSize);
+    if (reserve < floor) reserve = floor;
+    return pages * pageSize / MiB + overhead(pages, allocations) + reserve <= freeMiB;
 }
 
 bool enableLock() {
@@ -57,6 +77,10 @@ struct Growth {
 bool selfTest() {
     if (slotCount(512 * MiB / 4096, 20) * sizeof(Word) != 64 * MiB ||
         slotCount(1024 * MiB / 4096, 20) * sizeof(Word) != 128 * MiB) return false;
+    unsigned reserve = 0;
+    if (overhead(262144, 20) != 130 || overhead(262144, 1) != 6 ||
+        fits(2177, 262144, 4096, 20, reserve) || !fits(2178, 262144, 4096, 20, reserve) ||
+        reserve != 1024 || !fits(8192, 131072, 4096, 20, reserve) || reserve != 2048) return false;
     Growth growth;
     if (growth.stop(8, 2) || growth.stop(8, 2) || growth.stop(9, 2) ||
         growth.stop(9, 2) || !growth.stop(9, 2) || growth.stop(9, 0)) return false;
@@ -71,6 +95,7 @@ struct Session {
     ULONG_PTR* frames;
     ULONG_PTR pages, held;
     Word pageSize, totalBytes;
+    unsigned allocations;
     Word* window;
 
     bool prepare(Word bytes, unsigned passes, bool renew, DWORD page) {
@@ -81,7 +106,8 @@ struct Session {
         totalBytes = stats.ullTotalPhys;
         pageSize = page;
         pages = bytes / page;
-        seen.capacity = slotCount(pages, renew ? passes : 1);
+        allocations = renew ? passes : 1;
+        seen.capacity = slotCount(pages, allocations);
         seen.slots = static_cast<Word*>(VirtualAlloc(nullptr, seen.capacity * sizeof(Word),
             MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
         frames = static_cast<ULONG_PTR*>(VirtualAlloc(nullptr, pages * sizeof(ULONG_PTR),
@@ -90,11 +116,31 @@ struct Session {
         return seen.slots && frames && window;
     }
 
-    bool acquire() {
-        ULONG_PTR count = pages;
-        if (held || !AllocateUserPhysicalPages(GetCurrentProcess(), &count, frames)) return false;
-        held = count;
-        return held == pages && MapUserPhysicalPages(window, held, frames);
+    // Poll between batches, retaining the exact count even after a short
+    // allocation. No worker sees a partially populated or unmapped window.
+    Status acquire(bool pipe, unsigned reserve) {
+        if (held || !pages) return Fault;
+        const Word batch = ((pages * pageSize <= 4 * MiB) ? 1 : maxBatchMiB) * MiB / pageSize;
+        const Word physicalReserve = (reserve + overhead(pages, allocations)) * MiB;
+        while (held < pages) {
+            if (cancelled(pipe)) return Stopped;
+            MEMORYSTATUSEX stats;
+            stats.dwLength = sizeof stats;
+            if (!GlobalMemoryStatusEx(&stats)) return Pressure;
+            Word remaining = (pages - held) * pageSize;
+            // System commit already reflects the table. Reserve physical
+            // headroom as well for its potentially untouched slots.
+            if (stats.ullAvailPhys < remaining + physicalReserve ||
+                stats.ullAvailPageFile < remaining + reserve * MiB) return Pressure;
+            ULONG_PTR requested = pages - held < batch ? pages - held : batch;
+            ULONG_PTR count = requested;
+            if (!AllocateUserPhysicalPages(GetCurrentProcess(), &count, frames + held)) return Fault;
+            held += count;
+            if (count != requested) return Fault;
+        }
+        if (cancelled(pipe)) return Stopped;
+        if (lowMemory()) return Pressure;
+        return MapUserPhysicalPages(window, held, frames) ? Passed : Fault;
     }
 
     bool release() {
@@ -106,23 +152,25 @@ struct Session {
         return ok;
     }
 
-    bool record(unsigned pass, bool map) {
-        if (!held || held != pages) return false;
+    Status record(unsigned pass, bool map, bool pipe) {
+        if (!held || held != pages) return Fault;
         // Only report counts grouped by buffer offset, never frame numbers.
         unsigned fresh[cells];
         ULONG_PTR i = 0;
         for (unsigned cell = 0; cell < cells; ++cell) {
+            if (cancelled(pipe)) return Stopped;
+            if (!(cell % 16) && lowMemory()) return Pressure;
             Word before = seen.unique;
             ULONG_PTR end = held * (cell + 1) / cells;
             for (; i < end; ++i)
-                if (!seen.insert(frames[i])) return false;
+                if (!seen.insert(frames[i])) return Fault;
             fresh[cell] = unsigned(seen.unique - before);
         }
         Message<192 + cells * 5> line;
         line.add("coverage").number(pass).number(pageSize).number(pages)
             .number(seen.unique).number(totalBytes);
         if (map) for (auto value : fresh) line.number(value);
-        return line.send();
+        return line.send() ? Passed : Stopped;
     }
 
     bool close() {
