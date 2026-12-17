@@ -7,7 +7,7 @@ namespace Studio;
 
 internal sealed record BufferFault(int Pass, int MiB, long Offset)
 {
-    internal bool Valid => Pass is >= 1 and <= 20 && MiB > 0 && Offset >= 0 &&
+    internal bool Valid => Pass >= 1 && MiB > 0 && Offset >= 0 &&
         Offset % 8 == 0 && Offset < MiB * 1048576L;
     internal int Cell => (int)(Offset / (MiB * 1048576L / PhysicalCoverage.Cells));
 

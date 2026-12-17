@@ -41,8 +41,12 @@ try {
     Test-MemCoreCommand @('--mib','auto','--passes','1','--threads','2') 3 'busy'
 } finally { $mutex.Dispose() }
 Test-MemCoreCommand @('--diagnose','--mib','1') 4 'MemCore *'
+foreach ($bad in '0','1001','-1','abc') {
+    Test-MemCoreCommand @('--mib','1','--passes','1','--threads','1','--report','--max-errors',$bad) 4 'MemCore *'
+}
+Test-MemCoreCommand @('--mib','1','--passes','continuous','--threads','1','--renew') 4 'MemCore *'
 if ($Smoke) {
-    $renewed = & $Exe --mib 1 --passes 3 --threads 3 --renew
+    $renewed = & $Exe --mib 1 --passes 3 --threads 3 --renew --max-errors 1000
     $changes = @($renewed -match '^(buffer|released) ')
     if ($LASTEXITCODE -or $renewed[-1] -ne 'passed' -or $changes.Count -ne 5 -or
         @($renewed -like 'progress *').Count -ne 93 -or @($renewed -like 'metric *').Count -ne 33) {

@@ -5,6 +5,17 @@ partial class Tests
     static void CheckMemCorePlan()
     {
         CheckCoverage();
+        var stream = new MemCoreProgress(1, true);
+        var errors = new MemCoreErrors(2, 3);
+        Check(!errors.Accept("issue 1 0 0 0 1 1 1", stream, 1)
+            && stream.Accept(1, 0, 0, 100 / MemCoreProgress.StepsPerPass)
+            && !errors.Accept("issue 1 0 0 0 1 4 1", stream, 1)
+            && !errors.Accept("issue 2 0 0 0 1 1 1", stream, 1)
+            && errors.Accept("issue 1 0 8 0 8000000000000001 3 1", stream, 1)
+            && errors.Accept("issue 1 0 16 F E 1 1", stream, 1)
+            && !errors.Accept("issue 1 0 24 F E 2 1", stream, 1)
+            && errors.Count == 2 && errors.Bits.Sum() == 3 && errors.Bits[0] == 2 &&
+            errors.Bits[63] == 1 && errors.First?.Offset == 8, "global error cap, phase, thread and XOR bits");
         Check(MemoryBudget.Calculate(new(8192, 4096, 2048)) == new MemoryBudget(4096, 4096, 512, 1536)
             && MemoryBudget.Calculate(new(8192, 4096, 8192)).Limit == 3072
             && MemoryBudget.Calculate(new(8192, 511, 4096)).Limit == 0, "memory reserve and commit limit");

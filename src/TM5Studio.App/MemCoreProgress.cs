@@ -1,6 +1,6 @@
 namespace Studio;
 
-internal sealed class MemCoreProgress(int passes)
+internal sealed class MemCoreProgress(int passes, bool continuous = false)
 {
     internal sealed record Algorithm(string Name, params string[] Phases);
     internal static readonly Algorithm[] Plan =
@@ -19,18 +19,22 @@ internal sealed class MemCoreProgress(int passes)
         new("Шаг 4 КиБ", "Запись смещений", "Сверка по страницам")
     ];
     internal static readonly int StepsPerPass = Plan.Sum(x => x.Phases.Length);
-    int completed, algorithm, phase;
+    int completed, algorithm, phase, cycles;
     bool invalid;
-    internal bool Complete => !invalid && completed == StepsPerPass * passes;
-    internal int CurrentPass => Math.Min(passes, completed / StepsPerPass + 1);
-    internal int CompletedPasses => completed / StepsPerPass;
+    internal bool Complete => !continuous && !invalid && completed == StepsPerPass * passes;
+    internal int CurrentPass => continuous ? cycles + 1 : Math.Min(passes, completed / StepsPerPass + 1);
+    internal int CompletedPasses => cycles + completed / StepsPerPass;
     internal bool AtBoundary => completed % StepsPerPass == 0;
     internal string Description => Complete ? "Завершение проверки" :
         $"{Plan[algorithm].Name} · {Plan[algorithm].Phases[phase]}";
 
+    internal bool ExpectedRead(int kind, int operation) =>
+        !invalid && !Complete && kind == algorithm && operation == phase && phase > 0 &&
+        !(kind == 8 && phase == 1);
+
     internal bool Accept(int pass, int kind, int operation, int percent)
     {
-        if (invalid || Complete || pass != completed / StepsPerPass + 1 ||
+        if (invalid || Complete || pass != CurrentPass ||
             kind != algorithm || operation != phase ||
             percent != (completed + 1) * 100 / (StepsPerPass * passes))
         {
@@ -43,6 +47,11 @@ internal sealed class MemCoreProgress(int passes)
         {
             phase = 0;
             algorithm = (algorithm + 1) % Plan.Length;
+        }
+        if (continuous && completed == StepsPerPass)
+        {
+            ++cycles;
+            completed = 0;
         }
         return true;
     }

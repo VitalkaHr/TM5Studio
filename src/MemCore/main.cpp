@@ -114,9 +114,24 @@ bool avxAvailable() {
     return (b & bit_AVX2) != 0;
 }
 
-void mismatch(Job& j, Word i, Word actual, Word expected) {
-    j.failure = {j.pass, j.kind, i * sizeof(Word), expected, actual, 0, j.phase};
+// Workers reserve distinct slots. Only the controller reads them after the phase barrier.
+constexpr unsigned maxErrors = 1000;
+Result issues[maxErrors];
+unsigned errorLimit, errorCount, emitted;
+
+bool mismatch(Job& j, Word i, Word actual, Word expected) {
+    Result event{j.pass, j.kind, i * sizeof(Word), expected, actual, unsigned(&j - jobs) + 1, j.phase};
+    if (errorLimit) {
+        unsigned slot = __atomic_load_n(&errorCount, __ATOMIC_RELAXED);
+        do {
+            if (slot >= errorLimit) return true;
+        } while (!__atomic_compare_exchange_n(&errorCount, &slot, slot + 1, false,
+                                               __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+        issues[slot] = event;
+        if (slot + 1 < errorLimit) return false;
+    } else j.failure = event;
     __atomic_store_n(&failed, 1, __ATOMIC_RELAXED);
+    return true;
 }
 
 // Aligned blocks. Only the two alternating patterns repeat every two words.
@@ -132,8 +147,10 @@ void sseBlock(Job& j, Word i, Word end) {
             if (mask != 65535) {
                 Word lane[2];
                 _mm_storeu_si128(reinterpret_cast<__m128i*>(lane), value);
-                unsigned k = (mask & 255) == 255;
-                return mismatch(j, i + k, lane[k], pattern(i + k, j.pass, j.kind));
+                for (unsigned k = 0; k < sizeof lane / sizeof *lane; ++k) {
+                    Word want = pattern(i + k, j.pass, j.kind);
+                    if (lane[k] != want && mismatch(j, i + k, lane[k], want)) return;
+                }
             }
         }
     }
@@ -152,8 +169,10 @@ void avxBlock(Job& j, Word i, Word end) {
             if (mask != -1) {
                 Word lane[4];
                 _mm256_storeu_si256(reinterpret_cast<__m256i*>(lane), value);
-                unsigned k = __builtin_ctz(~unsigned(mask)) / 8;
-                return mismatch(j, i + k, lane[k], pattern(i + k, j.pass, j.kind));
+                for (unsigned k = 0; k < sizeof lane / sizeof *lane; ++k) {
+                    Word want = pattern(i + k, j.pass, j.kind);
+                    if (lane[k] != want && mismatch(j, i + k, lane[k], want)) return;
+                }
             }
         }
     }
@@ -191,7 +210,7 @@ void scalarBlock(Job& j, Word begin, Word end) {
     for (Word i = begin; i < end; ++i) {
         Word expected = pattern(i, j.pass, kind);
         Word actual = j.data[i];
-        if (actual != expected) return mismatch(j, i, actual, expected);
+        if (actual != expected && mismatch(j, i, actual, expected)) return;
     }
 }
 
@@ -212,7 +231,7 @@ void specialBlock(Job& j, Word begin, Word end, bool reverse) {
         Word expected = expectedAt(i, j.pass, kind, j.phase);
         if (!j.phase) { data[i] = expected; continue; }
         Word actual = data[i];
-        if (actual != expected) return mismatch(j, i, actual, expected);
+        if (actual != expected && mismatch(j, i, actual, expected)) return;
         if (invert) data[i] = ~expected;
     }
 }
@@ -226,7 +245,7 @@ void pageBlock(Job& j, Word begin, Word end) {
             if (!j.read) data[i] = expected;
             else {
                 Word actual = data[i];
-                if (actual != expected) return mismatch(j, i, actual, expected);
+                if (actual != expected && mismatch(j, i, actual, expected)) return;
             }
         }
 }
@@ -337,13 +356,13 @@ struct Probe { Word index, mask; };
 
 Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result,
             bool demo = false, unsigned inject = kinds, unsigned injectPhase = 1,
-            const Probe* probe = nullptr, unsigned singlePass = 0) {
+            const Probe* probe = nullptr, unsigned singlePass = 0, bool continuous = false) {
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
     Word ticks[2] = {}, volume[2] = {};
     ULONGLONG checkAt = GetTickCount64() + 250;
     bool pressure = false;
-    unsigned step = singlePass ? (singlePass - 1) * stepsPerPass : 0;
+    unsigned step = singlePass && !continuous ? (singlePass - 1) * stepsPerPass : 0;
     Word totalTicks = 0, writeTicks = 0;
     __atomic_store_n(&failed, 0, __ATOMIC_RELAXED);
     for (unsigned pass = singlePass ? singlePass : 1; pass <= (singlePass ? singlePass : passes); ++pass)
@@ -353,7 +372,10 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
         if (!demo && lowMemory()) return Pressure;
         if (demo && probe && phase == injectPhase) {
             if (probe->index >= jobs[count-1].end) return Fault;
-            jobs[0].data[probe->index] ^= probe->mask;
+            if (errorLimit) {
+                for (unsigned n = 0; n < count; ++n)
+                    for (unsigned i = 0; i < 4; ++i) jobs[n].data[jobs[n].begin + i] ^= probe->mask;
+            } else jobs[0].data[probe->index] ^= probe->mask;
         } else if (demo && phase == injectPhase && inject == kind) {
             auto& target = jobs[count-1];
             target.data[target.end - 1] ^= 1;
@@ -384,6 +406,13 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
         if (wait != WAIT_OBJECT_0) return Fault;
         for (unsigned n = 0; n < count; ++n)
             if (jobs[n].failure.pass) { result = jobs[n].failure; result.thread = n + 1; return Mismatch; }
+        while (!demo && emitted < errorCount) {
+            const auto& e = issues[emitted++];
+            if (!Line().add("issue").number(e.pass).number(e.kind).number(e.offset)
+                .number(e.expected, 16).number(e.actual, 16).number(e.thread).number(e.phase).send())
+                return Stopped;
+        }
+        if (errorLimit && errorCount == errorLimit) return Mismatch;
         if (pressure) return Pressure;
         if (cancelled(pipe)) return Stopped;
         if (demo && inject == kinds && kind >= march &&
@@ -428,6 +457,18 @@ bool selfTest(unsigned count, bool avx, Result& r) {
             r.thread != count || r.offset != index * 8 || r.expected != expected ||
             r.kind != k || r.phase != detection || (r.actual ^ r.expected) != 1) return false;
     }
+    Probe burst{0, (1ull << 63) | 1};
+    errorLimit = count * 4 + 1;
+    for (unsigned k = 0; k < kinds; ++k) {
+        errorCount = 0;
+        if (scan(count, 1, avx, false, r, true, k, 1, &burst) != Passed ||
+            errorCount != count * 4) return false;
+        for (unsigned n = 0; n < errorCount; ++n)
+            if ((issues[n].actual ^ issues[n].expected) != burst.mask) return false;
+        if (scan(count, 1, avx, false, r, true, k, 1, &burst, 2) != Mismatch ||
+            errorCount != errorLimit || issues[errorLimit-1].pass != 2) return false;
+    }
+    errorLimit = errorCount = 0;
     return true;
 }
 
@@ -507,6 +548,11 @@ int run(int argc, wchar_t** args) {
     bool demo = diagnosticRun || (argc == 2 && !lstrcmpW(args[1], L"--self-test"));
     bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
     int length = argc - int(pipe);
+    if (length >= 10 && !lstrcmpW(args[length-2], L"--max-errors")) {
+        errorLimit = parse(args[length-1], maxErrors);
+        if (!errorLimit) { Line().add("MemCore --max-errors 1..1000").send(); return Invalid; }
+        length -= 2;
+    }
     bool map = (length == 9 || length == 11) && !lstrcmpW(args[length-1], L"--map") &&
         (!lstrcmpW(args[7], L"--awe") || !lstrcmpW(args[7], L"--awe-renew"));
     if (map) --length;
@@ -524,10 +570,11 @@ int run(int argc, wchar_t** args) {
     bool awe = length == 8 && (!lstrcmpW(args[7], L"--awe") || !lstrcmpW(args[7], L"--awe-renew"));
     bool renew = length == 8 && (!lstrcmpW(args[7], L"--renew") || !lstrcmpW(args[7], L"--awe-renew"));
     bool report = awe || renew || (length == 8 && !lstrcmpW(args[7], L"--report"));
+    bool continuous = report && !awe && !renew && !lstrcmpW(args[4], L"continuous");
     if ((length == 5 || length == 7 || report) && !lstrcmpW(args[1], L"--mib") && !lstrcmpW(args[3], L"--passes")) {
         automatic = !lstrcmpW(args[2], L"auto");
         mib = parse(args[2], 2147483647);
-        passes = parse(args[4], 20);
+        passes = continuous ? 1 : parse(args[4], 20);
         if (length >= 7) count = !lstrcmpW(args[5], L"--threads") ? parse(args[6], maxThreads) : 0;
         if ((renew && passes < 2) || (awe && (automatic || mib > coverage::maxMiB))) passes = 0;
         if (threshold && passes < threshold + 2) passes = 0;
@@ -542,7 +589,8 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5] [--map] (last two AWE only)").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5] [--map] [--max-errors 1..1000]").send();
+        Line().add("MemCore --mib MiB --passes continuous --threads N --report [--max-errors 1..1000]").send();
         Line().add("MemCore --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
@@ -597,7 +645,7 @@ int run(int argc, wchar_t** args) {
             interrupt(CTRL_C_EVENT);
             status = ok && scan(count, 1, false, false, r, true) == Stopped ? Passed : Fault;
         } else {
-            for (unsigned pass = 1; pass <= passes; ++pass) {
+            for (unsigned pass = 1; continuous || pass <= passes; ++pass) {
                 if (renew && pass > 1) {
                     // scan returns Passed only after all done events. Workers are
                     // idle until the next partition has been published.
@@ -619,7 +667,7 @@ int run(int argc, wchar_t** args) {
                 if (report && (pass == 1 || renew) && !Line().add("buffer").number(pass).number(mib).number(reserved).send()) {
                     status = Stopped; break;
                 }
-                status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, (renew || awe) ? pass : 0);
+                status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, (continuous || renew || awe) ? pass : 0, continuous);
                 if (status != Passed) break;
                 if (awe && !physical.record(pass, map)) { status = Fault; break; }
                 if (awe && growth.stop(physical.seen.unique, threshold) && pass < passes) {
@@ -627,7 +675,7 @@ int run(int argc, wchar_t** args) {
                     status = cancelled(pipe) ? Stopped : Plateau;
                     break;
                 }
-                if (!renew && !awe) break;
+                if (!renew && !awe && !continuous) break;
             }
         }
     }
@@ -638,6 +686,11 @@ int run(int argc, wchar_t** args) {
     if (diagnosticRun) Line().add(status == Passed ? "complete" : status == Mismatch ? "missed" : "fault").send();
     else if (demo) Line().add(status == Passed ? "self-test ok" : "self-test failed").send();
     else if (measuring && status == Passed) Line().add("done").send();
+    else if (errorLimit && status == Mismatch) Line().add("limit").number(errorCount).send();
+    else if (errorCount && (status == Passed || status == Plateau)) {
+        Line().add(status == Plateau ? "plateau-errors" : "errors").number(errorCount).send();
+        status = Mismatch;
+    }
     else if (status == Mismatch)
         Line().add("mismatch").number(r.pass).number(r.kind).number(r.offset)
             .number(r.expected, 16).number(r.actual, 16).number(r.thread).number(r.phase).send();

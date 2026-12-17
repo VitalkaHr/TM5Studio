@@ -8,17 +8,19 @@ internal sealed record MemCoreEntry(DateTimeOffset Started, long ElapsedMs,
     int Percent, string Title, string Detail, string? Profile = null,
     RatePoint[]? Rates = null, HeatPoint[]? Heat = null, int? AlgorithmCount = null,
     MemCorePerformance? Performance = null, BufferAllocation[]? Buffers = null, PhysicalCoverage? Coverage = null,
-    int StopAfter = 0, bool AutoStopped = false, BufferFault? Fault = null)
+    int StopAfter = 0, bool AutoStopped = false, BufferFault? Fault = null,
+    int ErrorLimit = 1, bool Continuous = false, string[]? Issues = null, int[]? BitCounts = null)
 {
     internal bool HasMap => Coverage?.HasMap == true || Fault?.Valid == true;
     public string Summary => $"{Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {Profile}   ·   {Title}   ·   {Percent}%";
-    string Work => Performance?.Teams is { } teams ? $"{teams.Length * MemCoreBenchmark.Rounds} замеров" :
+    string Work => Continuous ? $"полных проходов — {Passes}" : Performance?.Teams is { } teams ? $"{teams.Length * MemCoreBenchmark.Rounds} замеров" :
         Profile == "Бенчмарк" ? "серия прервана" :
         AutoStopped && Coverage is { Valid: true } c ? $"{c.UniqueByPass.Length} из {Passes} прох." : $"{Passes} прох.";
     public string Description => $"{Profile ?? "alpha.2"} · {Configuration} · {Work} · {ElapsedMs / 1000.0:F2} с\n{Speed}\n" +
         (Coverage == null ? "" : Coverage.Description + "\n") +
         (StopAfter > 0 ? $"Автоостановка после проходов без прироста подряд — {StopAfter}. " : "") +
         (AlgorithmCount is int count ? $"Алгоритмов в плане — {count}. " : "") + Detail +
+        (BitCounts is { Length: 64 } ? "\n" + MemCoreErrors.Describe(BitCounts) : "") +
         (Buffers is { Length: > 0 and <= 20 } && Buffers.All(b => b != null)
             ? "\nБуфер / резерв, МиБ · " + string.Join(" · ", Buffers.Select(b => $"{b.Pass}) {b.MiB} / {b.Reserve}")) : "");
 }
@@ -43,7 +45,7 @@ internal sealed class MemCoreHistory(string folder)
             MemCoreEntry? entry;
             try
             {
-                if (new FileInfo(path).Length > 65536) continue;
+                if (new FileInfo(path).Length > 192 * 1024) continue;
                 entry = JsonSerializer.Deserialize<MemCoreEntry>(File.ReadAllText(path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

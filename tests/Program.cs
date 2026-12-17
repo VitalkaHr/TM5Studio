@@ -146,6 +146,25 @@ partial class Tests
         dialog.Passes.SelectedIndex = 0;
         Check(dialog.Renew.IsChecked == false, "single pass disables renewal");
 
+        dialog.ErrorLimit.Text = "0";
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(dialog.Options.IsEnabled && dialog.Stage.Text.Contains("1000"), "invalid error limit");
+        dialog.ErrorLimit.Text = "7";
+        dialog.Continuous.IsChecked = true;
+        Check(!dialog.Renew.IsEnabled && !dialog.Awe.IsEnabled && !dialog.Passes.IsEnabled, "continuous constraints");
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            PumpUntil(() => dialog.Stage.Text.StartsWith("До остановки · проход ") &&
+                dialog.Stage.Text != "До остановки · проход 1");
+        }
+        finally { if (!dialog.Options.IsEnabled) dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
+        PumpUntil(() => dialog.Options.IsEnabled);
+        var loop = new MemCoreHistory(historyRoot).Recent().MaxBy(x => x.Started)!;
+        Check(loop is { Continuous: true, ErrorLimit: 7, Passes: >= 1, Performance: null, Title: "Остановлено" }
+            && dialog.Testing.Text == "0 МиБ", "continuous stop, memory release and saved history");
+        dialog.Continuous.IsChecked = false;
+
         // Keep real hardware and live counters out of the documentation screenshot.
         var previewFolder = Path.Combine(historyRoot, "preview");
         new MemCoreHistory(previewFolder).Save(new MemCoreEntry(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero), 800,
