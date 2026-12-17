@@ -36,7 +36,7 @@ partial class Tests
             detection.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
             Thread.Sleep(10);
         }
-        Check(detection.Summary.Text.Contains("60 из 60") && detection.Rows.Children.Count == 11 &&
+        Check(detection.Summary.Text.Contains("150 из 150") && detection.Rows.Children.Count == 18 &&
             dialog.History.Items.Count == 0, "synthetic detection separate from RAM history");
         detection.UpdateLayout();
         Save(detection, "research/memcore/detection.png");
@@ -164,6 +164,57 @@ partial class Tests
         Check(loop is { Continuous: true, ErrorLimit: 7, Passes: >= 1, Performance: null, Title: "Остановлено" }
             && dialog.Testing.Text == "0 МиБ", "continuous stop, memory release and saved history");
         dialog.Continuous.IsChecked = false;
+
+        dialog.Preset.SelectedIndex = 7;
+        dialog.Memory.SelectedItem = 1;
+        dialog.Passes.SelectedItem = 1;
+        dialog.Threads.SelectedItem = 1;
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(dialog.Options.IsEnabled && dialog.Stage.Text.Contains("Cross Check"), "reject one-thread cross check");
+        dialog.Threads.SelectedItem = 3;
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpUntil(() => dialog.Options.IsEnabled);
+        var multi = new MemCoreHistory(historyRoot).Recent().MaxBy(x => x.Started)!;
+        Check(multi.Selection == TestPlan.Preset(7) && multi.Performance is { Valid: true } &&
+            multi.Statistics is [{ Kind: 13, VerifiedBytes: 2097152 }, { Kind: 14, VerifiedBytes: 1048576 },
+                { Kind: 15, VerifiedBytes: 1048576 }, { Kind: 16, VerifiedBytes: 1048576 }],
+            "selected plan and verified volumes in history");
+        var details = new ErrorAnalysisWindow(multi);
+        details.Show();
+        details.Pages.SelectedIndex = 4;
+        details.UpdateLayout();
+        Check(details.StatsRows.Children.Count == 30, "per-algorithm statistics table");
+        Save(details, "research/memcore/stats-test.png");
+        details.Close();
+
+        dialog.Preset.SelectedIndex = 6;
+        dialog.Memory.SelectedItem = 1;
+        dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpUntil(() => dialog.Details.Text.Contains("осталось") || dialog.Options.IsEnabled);
+        bool waiting = dialog.Details.Text.Contains("осталось");
+        if (!dialog.Options.IsEnabled) dialog.RunButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpUntil(() => dialog.Options.IsEnabled);
+        Check(waiting && dialog.Stage.Text == "Остановлено" && dialog.Testing.Text == "0 МиБ" &&
+            watch.Elapsed.TotalSeconds < 5, "stop Bit Fade during idle");
+
+        var builder = new PlanWindow(Path.Combine(historyRoot, "Profiles"), new(TestPlan.FullMask));
+        builder.Show();
+        builder.UpdateLayout();
+        Check(builder.Choices.Children.Count == 18 && builder.Summary.Text.Contains("18 из 18"), "all plan choices");
+        Save(builder, "research/memcore/builder-example.png");
+        builder.ProfileName.Text = "Полный";
+        builder.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(builder.Saved.Items.Count == 1, "save named plan in builder");
+        builder.Close();
+        dialog.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            var picker = Application.Current.Windows.OfType<PlanWindow>().Single();
+            picker.Saved.SelectedIndex = 0;
+            picker.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }));
+        dialog.Preset.SelectedIndex = 8;
+        Check(dialog.PlanLabel.Text.Contains("18 из 18") && dialog.Preset.SelectedIndex == 8,
+            "custom preset loads named plan");
 
         // Keep real hardware and live counters out of the documentation screenshot.
         var previewFolder = Path.Combine(historyRoot, "preview");

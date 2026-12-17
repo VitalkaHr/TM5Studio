@@ -10,7 +10,7 @@ internal sealed record MemCoreEntry(DateTimeOffset Started, long ElapsedMs,
     MemCorePerformance? Performance = null, BufferAllocation[]? Buffers = null, PhysicalCoverage? Coverage = null,
     int StopAfter = 0, bool AutoStopped = false, BufferFault? Fault = null,
     int ErrorLimit = 1, bool Continuous = false, string[]? Issues = null, int[]? BitCounts = null,
-    DiagnosticRun? Diagnostic = null)
+    DiagnosticRun? Diagnostic = null, TestPlan? Selection = null, AlgorithmStat[]? Statistics = null)
 {
     internal bool HasMap => Coverage?.HasMap == true || Fault?.Valid == true;
     public string Summary => $"{Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {Profile}   ·   {Title}   ·   {Percent}%";

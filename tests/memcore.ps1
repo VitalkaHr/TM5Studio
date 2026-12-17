@@ -46,7 +46,21 @@ foreach ($bad in '0','1001','-1','abc') {
 }
 Test-MemCoreCommand @('--mib','1','--passes','continuous','--threads','1','--renew') 4 'MemCore *'
 Test-MemCoreCommand @('--mib','1','--passes','1','--threads','1','--report','--recheck') 4 'MemCore *'
+foreach ($bad in '0 10 1','262144 10 1','4096 5 1','4096 10 0','32768 10 1') {
+    Test-MemCoreCommand (@('--mib','1','--passes','1','--threads','1','--report','--plan') + $bad.Split(' ')) 4 'MemCore *'
+}
 if ($Smoke) {
+    $all = @(& $Exe --diagnose-all)
+    if ($LASTEXITCODE -or $all.Count -ne 20 -or $all[-1] -ne 'complete') { throw 'Extended detection failed' }
+    $trials = ($all[1..18] | ForEach-Object { [int]$_.Split(' ')[2] } | Measure-Object -Sum).Sum
+    if ($trials -ne 150) { throw 'Wrong trial count' }
+    'OK 150 synthetic cases'
+    $custom = @(& $Exe --mib 1 --passes 2 --threads 3 --renew --max-errors 10 --trace --plan 124928 10 777)
+    if ($LASTEXITCODE -or $custom[-1] -ne 'passed' -or @($custom -like 'progress *').Count -ne 102 -or
+        @($custom -like 'timing *').Count -ne 102 -or @($custom -like 'metric *').Count -ne 10) {
+        throw 'Extended plan with renewal failed'
+    }
+    'OK extended plan with renewal'
     $renewed = & $Exe --mib 1 --passes 3 --threads 3 --renew --max-errors 1000 --recheck
     $changes = @($renewed -match '^(buffer|released) ')
     if ($LASTEXITCODE -or $renewed[-1] -ne 'passed' -or $changes.Count -ne 5 -or

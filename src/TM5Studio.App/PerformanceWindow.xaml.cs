@@ -12,7 +12,7 @@ public partial class PerformanceWindow : Window
     {
         InitializeComponent();
         result = item.Performance!;
-        WindowFit.Attach(this, 660, 604 + 29 * (result.Algorithms.Length - 9) + 18 * (result.Teams?.Length ?? 0));
+        WindowFit.Attach(this, 660, 604 + 29 * Math.Max(0, result.Algorithms.Length - 9) + 18 * (result.Teams?.Length ?? 0));
         Caption.Text = $"{item.Started.LocalDateTime:dd.MM.yyyy HH:mm:ss} · {item.Profile} · {item.Configuration}";
         Total.Text = $"{result.Total:F2} мс  ·  {result.Threads} пот.";
         TeamDetails.Text = result.Teams is { } teams
@@ -43,7 +43,7 @@ public partial class PerformanceWindow : Window
         for (int i = 0; i < result.Algorithms.Length; ++i)
         {
             var a = result.Algorithms[i];
-            Row(MemCoreProgress.Plan[i].Name, $"{a.TotalMs:F2}", $"{AlgorithmRate.Rate(result.MiB, a.WriteMs):F0}",
+            Row(MemCoreProgress.Plan[result.Selection?.Ids[i] ?? i].Name, $"{a.TotalMs:F2}", $"{AlgorithmRate.Rate(result.MiB, a.WriteMs):F0}",
                 $"{AlgorithmRate.Rate(result.MiB, a.VerifyMs):F0}",
                 before == null ? "—" : Delta(a.TotalMs, before.Algorithms[i].TotalMs));
         }

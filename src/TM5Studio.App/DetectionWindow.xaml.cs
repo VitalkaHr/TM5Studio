@@ -8,7 +8,8 @@ namespace Studio;
 
 internal sealed record DetectionReport(string Simd, int[] Hits)
 {
-    internal static int Trials(int index) => 3 * (MemCoreProgress.Plan[index].Phases.Length - 1);
+    internal static int Trials(int index) => 3 * Enumerable.Range(1, MemCoreProgress.Plan[index].Phases.Length - 1)
+        .Count(p => index == 8 || MemCoreProgress.Reads(index, p));
     internal static int Total => Enumerable.Range(0, MemCoreProgress.Plan.Length).Sum(Trials);
     internal static DetectionReport? Parse(string[] lines, int exit)
     {
@@ -35,7 +36,7 @@ public partial class DetectionWindow : Window
     internal DetectionWindow()
     {
         InitializeComponent();
-        WindowFit.Attach(this, 410, 520);
+        WindowFit.Attach(this, 410, 530);
         for (int i = 0; i < MemCoreProgress.Plan.Length; ++i)
         {
             var row = new DockPanel { Height = 27, Background = i % 2 == 0
@@ -78,7 +79,7 @@ public partial class DetectionWindow : Window
         Detail.Text = "Выполняется контрольный проход и проверка искажений.";
         try
         {
-            var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "MemCore.exe"), "--diagnose")
+            var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "MemCore.exe"), "--diagnose-all")
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
             engine = Process.Start(info) ?? throw new IOException("Не удалось запустить MemCore.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));

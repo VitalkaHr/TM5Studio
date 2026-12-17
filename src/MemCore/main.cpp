@@ -82,13 +82,8 @@ struct Result {
 };
 
 constexpr unsigned march = 6, moving = 7, blockMove = 8, stripes = 9, pageStride = 10, maxThreads = 16;
-constexpr unsigned phases[] = {2, 2, 2, 2, 2, 2, 6, 4, 3, 4, 2};
-constexpr unsigned kinds = sizeof phases / sizeof phases[0];
-constexpr unsigned stepsPerPass = [] {
-    unsigned total = 0;
-    for (auto n : phases) total += n;
-    return total;
-}();
+constexpr unsigned phases[] = {2, 2, 2, 2, 2, 2, 6, 4, 3, 4, 2, 40, 4, 4, 2, 2, 3, 6};
+constexpr unsigned kinds = 11, allKinds = sizeof phases / sizeof phases[0];
 constexpr Word blockWords = 4096 / sizeof(Word), pairWords = 2 * blockWords;
 struct Job {
     HANDLE start, done, thread;
@@ -270,17 +265,20 @@ void pageBlock(Job& j, Word begin, Word end) {
         }
 }
 
+#include "extended.inl"
+
 DWORD WINAPI work(void* context) {
     auto& j = *static_cast<Job*>(context);
     constexpr Word chunk = 8192;
     while (WaitForSingleObject(j.start, INFINITE) == WAIT_OBJECT_0 && !j.quit) {
         static_assert(chunk % pairWords == 0);
+        const Job& range = j.kind == cross && j.phase ? jobs[(unsigned(&j - jobs) + 1) % teamSize] : j;
         const bool reverse = descending(j.kind, j.phase);
-        for (Word offset = 0; offset < j.end - j.begin; offset += chunk) {
+        for (Word offset = 0; offset < range.end - range.begin; offset += chunk) {
             if (__atomic_load_n(&failed, __ATOMIC_RELAXED) || cancelled(false)) break;
-            Word remaining = j.end - j.begin - offset;
+            Word remaining = range.end - range.begin - offset;
             Word length = remaining < chunk ? remaining : chunk;
-            Word i = reverse ? j.end - offset - length : j.begin + offset;
+            Word i = reverse ? range.end - offset - length : range.begin + offset;
             Word end = i + length;
             switch (j.kind) {
                 case 0: case 1:
@@ -296,6 +294,7 @@ DWORD WINAPI work(void* context) {
                 case blockMove: specialBlock<blockMove>(j, i, end, reverse); break;
                 case stripes: specialBlock<stripes>(j, i, end, reverse); break;
                 case pageStride: pageBlock(j, i, end); break;
+                default: extendedBlock(j, range, i, end); break;
             }
         }
         SetEvent(j.done);
@@ -375,18 +374,22 @@ bool checkState(const Word* data, Word words, unsigned pass, unsigned kind, unsi
 struct Probe { Word index, mask; };
 
 Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result,
-            bool demo = false, unsigned inject = kinds, unsigned injectPhase = 1,
+            bool demo = false, unsigned inject = allKinds, unsigned injectPhase = 1,
             const Probe* probe = nullptr, unsigned singlePass = 0, bool continuous = false) {
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
     Word ticks[2] = {}, volume[2] = {};
     ULONGLONG checkAt = GetTickCount64() + 250;
     bool pressure = false;
+    unsigned stepsPerPass = 0;
+    for (unsigned k = 0; k < allKinds; ++k)
+        if (planMask & (1u << k)) stepsPerPass += phases[k];
     unsigned step = singlePass && !continuous ? (singlePass - 1) * stepsPerPass : 0;
-    Word totalTicks = 0, writeTicks = 0;
+    Word totalTicks = 0, writeTicks = 0, moduloReads = 0;
     __atomic_store_n(&failed, 0, __ATOMIC_RELAXED);
     for (unsigned pass = singlePass ? singlePass : 1; pass <= (singlePass ? singlePass : passes); ++pass)
-    for (unsigned kind = probe ? inject : 0; kind < (probe ? inject + 1 : kinds); ++kind)
+    for (unsigned kind = probe ? inject : 0; kind < (probe ? inject + 1 : allKinds); ++kind)
+    if (probe || (planMask & (1u << kind)))
     for (unsigned phase = 0; phase < phases[kind]; ++phase) {
         if (cancelled(pipe)) return Stopped;
         if (!demo && lowMemory()) return Pressure;
@@ -404,6 +407,31 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
         }
         LARGE_INTEGER start, finish;
         QueryPerformanceCounter(&start);
+        unsigned delay = kind == fade && (phase & 1) ? fadeSeconds :
+                         kind == alternating && phase && !(phase & 1) ? 1 : 0;
+        if (!demo && delay) {
+            ULONGLONG until = GetTickCount64() + delay * 1000;
+            unsigned previous = 0;
+            while (true) {
+                ULONGLONG now = GetTickCount64();
+                if (now >= until) break;
+                unsigned remaining = unsigned((until - now + 999) / 1000);
+                bool stop = cancelled(pipe);
+                if (stop || (remaining != previous && lowMemory())) {
+                    QueryPerformanceCounter(&finish);
+                    Line().add("timing").number(kind).number(phase)
+                        .number(finish.QuadPart - start.QuadPart).number(freq.QuadPart).send();
+                    return stop ? Stopped : Pressure;
+                }
+                if (remaining != previous) {
+                    if (!Line().add("wait").number(kind).number(remaining).send()) return Stopped;
+                    previous = remaining;
+                }
+                Sleep(40);
+            }
+        }
+        LARGE_INTEGER active;
+        QueryPerformanceCounter(&active);
         for (unsigned n = 0; n < count; ++n) {
             auto& j = jobs[n];
             j.pass = pass;
@@ -437,16 +465,20 @@ Status scan(unsigned count, unsigned passes, bool avx, bool pipe, Result& result
             }
             if (!line.send()) return Stopped;
         }
+        if (customPlan && !Line().add("timing").number(kind).number(phase)
+            .number(finish.QuadPart - start.QuadPart).number(freq.QuadPart).send()) return Stopped;
         if (errorLimit && errorCount == errorLimit) return Mismatch;
         if (pressure) return Pressure;
         if (cancelled(pipe)) return Stopped;
-        if (demo && inject == kinds && kind >= march &&
+        if (demo && inject == allKinds && kind >= march && kind < kinds &&
             !checkState(jobs[0].data, jobs[count-1].end, pass, kind, phase)) return Fault;
         // Mixed read-modify-write phases cannot be attributed to either rate.
         const bool finalRead = phase + 1 == phases[kind];
-        Word elapsed = finish.QuadPart - start.QuadPart;
-        if (!phase) writeTicks = totalTicks = elapsed;
-        else totalTicks += elapsed;
+        Word elapsed = finish.QuadPart - active.QuadPart;
+        if (!phase) { writeTicks = elapsed; totalTicks = moduloReads = 0; }
+        totalTicks += finish.QuadPart - start.QuadPart;
+        if (kind == modulo && (phase & 1)) moduloReads += elapsed;
+        if (kind == modulo && finalRead) elapsed = moduloReads;
         if (!phase || finalRead) {
             unsigned channel = finalRead ? 1 : 0;
             ticks[channel] += elapsed;
@@ -482,6 +514,15 @@ bool selfTest(unsigned count, bool avx, Result& r) {
             r.thread != count || r.offset != index * 8 || r.expected != expected ||
             r.kind != k || r.phase != detection || (r.actual ^ r.expected) != 1) return false;
     }
+    // Check permutation coverage separately from the reader and writer.
+    // 3072 words is not a power of two and exercises cycle walking.
+    Word* scratch = jobs[0].data;
+    for (Word i = 0; i < 3072; ++i) scratch[i] = 0;
+    for (Word i = 0; i < 3072; ++i) {
+        Word index = shuffleIndex(i, 3072, 4095, mix(17));
+        if (index >= 3072 || scratch[index]) return false;
+        scratch[index] = 1;
+    }
     Probe burst{0, (1ull << 63) | 1};
     trace = recheck = true;
     errorLimit = count * 4 + 1;
@@ -507,16 +548,22 @@ Status diagnose(unsigned count, bool avx) {
     if (!Line().add(avx ? "clean AVX2" : "clean SSE2").send()) return Stopped;
     const Probe probes[] = {{0, 1}, {jobs[1].begin + 3, 0xFF00}, {jobs[count-1].end - 1, 1ull << 63}};
     bool complete = true;
-    for (unsigned k = 0; k < kinds; ++k) {
+    for (unsigned k = 0; k < allKinds; ++k) {
+        if (!(planMask & (1u << k))) continue;
         unsigned hits = 0, trials = 0;
         for (unsigned p = 1; p < phases[k]; ++p)
         for (auto probe : probes) {
+            if (k >= kinds && (k == variable ? p != 2 : !(p & 1))) continue;
+            if (k == modulo) probe.index = (probe.index / 20) * 20 + p / 2;
+            if (probe.index >= jobs[count-1].end) probe.index -= 20;
             bool moved = k == blockMove && p == 1;
             Word index = moved ? probe.index ^ blockWords : probe.index;
             unsigned phase = moved ? 2 : p;
             unsigned owner = 0;
             while (index >= jobs[owner].end) ++owner;
-            Word expected = k < march ? pattern(index, 1, k) : expectedAt(index, 1, k, phase);
+            if (k == cross) owner = (owner + count - 1) % count;
+            Word expected = k >= kinds ? extendedValue(index, 1, k, phase) :
+                k < march ? pattern(index, 1, k) : expectedAt(index, 1, k, phase);
             Status status = scan(count, 1, avx, false, r, true, k, p, &probe);
             if (status != Passed && status != Mismatch) return status;
             ++trials;
@@ -572,10 +619,18 @@ unsigned parse(const wchar_t* s, unsigned limit) {
 #include "coverage.inl"
 
 int run(int argc, wchar_t** args) {
-    bool diagnosticRun = argc == 2 && !lstrcmpW(args[1], L"--diagnose");
+    bool extendedDiagnostic = argc == 2 && !lstrcmpW(args[1], L"--diagnose-all");
+    bool diagnosticRun = extendedDiagnostic || (argc == 2 && !lstrcmpW(args[1], L"--diagnose"));
     bool demo = diagnosticRun || (argc == 2 && !lstrcmpW(args[1], L"--self-test"));
     bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
     int length = argc - int(pipe);
+    if (length >= 12 && !lstrcmpW(args[length-4], L"--plan")) {
+        customPlan = true;
+        planMask = parse(args[length-3], (1u << allKinds) - 1);
+        fadeSeconds = parse(args[length-2], 300);
+        seed = parse(args[length-1], 2147483647);
+        length -= 4;
+    }
     recheck = length >= 11 && !lstrcmpW(args[length-1], L"--recheck");
     trace = recheck || (length >= 11 && !lstrcmpW(args[length-1], L"--trace"));
     if (trace) --length;
@@ -620,15 +675,20 @@ int run(int argc, wchar_t** args) {
         measuring = count && count <= system.dwNumberOfProcessors;
         if (measuring) mib = limit * 2;
     }
+    if (customPlan && (!report || !planMask || !seed || ((planMask & (1u << cross)) && count < 2) ||
+        (fadeSeconds != 10 && fadeSeconds != 60 && fadeSeconds != 300))) passes = 0;
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
         Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5] [--map] [--max-errors 1..1000 [--trace|--recheck]]").send();
         Line().add("MemCore --mib MiB --passes continuous --threads N --report [--max-errors 1..1000 [--trace|--recheck]]").send();
-        Line().add("MemCore --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
+        Line().add("MemCore optional suffix: --plan mask(1..262143) fade(10|60|300) seed(1..2147483647) before --pipe").send();
+        Line().add("MemCore --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --diagnose-all | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
     unsigned reserved = 0;
     if (demo) count = 3;
+    teamSize = count;
+    if (extendedDiagnostic) planMask = (1u << allKinds) - 1;
     if (!demo || diagnosticRun) {
         if (cancelled(pipe)) { Line().add("stopped").send(); return Stopped; }
         // Keep the Studio session lock until ExitProcess releases all handles.
@@ -645,6 +705,8 @@ int run(int argc, wchar_t** args) {
         }
     }
     bool avx = avxAvailable();
+    if (customPlan && (!report || !planMask || !seed || ((planMask & (1u << cross)) && count < 2) ||
+        (fadeSeconds != 10 && fadeSeconds != 60 && fadeSeconds != 300))) passes = 0;
     if (!demo && !measuring && !Line().add(avx ? "config AVX2" : "config SSE2").number(mib).number(count).send())
         return Stopped;
     Word size = demo ? 65536 : mib * MiB;
@@ -699,7 +761,7 @@ int run(int argc, wchar_t** args) {
                 if (report && (pass == 1 || renew) && !Line().add("buffer").number(pass).number(mib).number(reserved).send()) {
                     status = Stopped; break;
                 }
-                status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, (continuous || renew || awe) ? pass : 0, continuous);
+                status = scan(count, passes, avx, pipe, r, false, allKinds, 1, nullptr, (continuous || renew || awe) ? pass : 0, continuous);
                 if (status != Passed) break;
                 if (awe && !physical.record(pass, map)) { status = Fault; break; }
                 if (awe && growth.stop(physical.seen.unique, threshold) && pass < passes) {

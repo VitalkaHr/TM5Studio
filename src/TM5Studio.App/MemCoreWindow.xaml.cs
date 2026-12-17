@@ -60,8 +60,8 @@ public partial class MemCoreWindow : Window
     internal MemCoreWindow(string folder, SensorMonitor? monitor = null)
     {
         InitializeComponent();
-        fitContent = WindowFit.Attach(this, 465, 930, (w, _) => new Size(465,
-            (w < 700 ? 1080 : 930) + (StopPanel.Visibility == Visibility.Visible ? 52 : 0) +
+        fitContent = WindowFit.Attach(this, 465, 970, (w, _) => new Size(465,
+            (w < 700 ? 1120 : 970) + (StopPanel.Visibility == Visibility.Visible ? 52 : 0) +
             (GrowthPanel.Visibility == Visibility.Visible ? (w < 610 ? 180 : 138) : 0)));
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => UpdateMemory();
@@ -71,6 +71,7 @@ public partial class MemCoreWindow : Window
         History.SelectionChanged += (_, _) => SelectedHistory();
         SelectedHistory();
         history = new(folder);
+        planFolder = Path.Combine(folder, "Profiles");
         sweepFolder = Path.Combine(folder, "Sweeps");
         RefreshHistory();
         Memory.ItemsSource = new object[] { 1, 4, 16, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, "Авто" };
@@ -94,7 +95,7 @@ public partial class MemCoreWindow : Window
         Threads.ItemsSource = Enumerable.Range(1, 16).Cast<object>().Append("Авто").ToArray();
         Threads.SelectionChanged += (_, _) => UpdateHint();
         Threads.SelectedIndex = Math.Clamp(Environment.ProcessorCount, 1, 4) - 1;
-        Preset.ItemsSource = new[] { "Quick", "Standard", "Extreme", "Вручную" };
+        Preset.ItemsSource = new[] { "Quick", "Standard", "Extreme", "Вручную", "Gaming", "Overclock", "Retention", "Multi-Core", "Custom" };
         Preset.SelectionChanged += (_, _) => ChoosePreset();
         Preset.SelectedIndex = 0;
         foreach (var box in new[] { Memory, Passes, Threads })
@@ -134,15 +135,39 @@ public partial class MemCoreWindow : Window
             : "Для учёта уникальных страниц выберите до 256 МиБ и включите AWE.";
     }
 
+    readonly string planFolder;
+    TestPlan selectedPlan = TestPlan.Default;
+
+    void OpenPlan(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        int previous = Preset.SelectedIndex;
+        var dialog = new PlanWindow(planFolder, selectedPlan) { Owner = this };
+        bool accepted = dialog.ShowDialog() == true;
+        applying = true;
+        if (accepted)
+        {
+            selectedPlan = dialog.Result;
+            Preset.SelectedIndex = 8;
+            if (selectedPlan.Has(15) && Threads.SelectedIndex == 0) Threads.SelectedItem = 2;
+        }
+        else if (previous == 8) Preset.SelectedIndex = 3;
+        applying = false;
+        PlanLabel.Text = selectedPlan.Summary;
+    }
+
     void ChoosePreset()
     {
-        if (Preset.SelectedIndex < 0 || Preset.SelectedIndex == 3) return;
+        if (applying || Preset.SelectedIndex < 0 || Preset.SelectedIndex == 3) return;
+        if (Preset.SelectedIndex == 8) { OpenPlan(this, new RoutedEventArgs()); return; }
         Continuous.IsChecked = false;
         applying = true;
         int n = Preset.SelectedIndex;
+        selectedPlan = TestPlan.Preset(n);
+        PlanLabel.Text = selectedPlan.Summary;
         Memory.SelectedItem = n == 2 ? "Авто" : (object)(n == 0 ? 64 : 512);
-        Passes.SelectedItem = n switch { 0 => 1, 1 => 3, _ => 10 };
-        Threads.SelectedItem = Math.Clamp(Environment.ProcessorCount, 1, n == 0 ? 4 : 16);
+        Passes.SelectedItem = n switch { 0 or 6 => 1, 2 => 10, _ => 3 };
+        Threads.SelectedItem = Math.Clamp(Environment.ProcessorCount, n == 7 ? 2 : 1, n == 0 ? 4 : 16);
         applying = false;
     }
 
@@ -286,7 +311,12 @@ public partial class MemCoreWindow : Window
             ErrorLimit.Focus();
             return;
         }
-        ErrorOptions.IsEnabled = false;
+        if (!benchmark && selectedPlan.Has(15) && Threads.SelectedIndex == 0)
+        {
+            Stage.Text = "Для Cross Check нужны минимум два потока";
+            return;
+        }
+        PlanButton.IsEnabled = ErrorOptions.IsEnabled = false;
         bool automatic = Threads.SelectedItem is string;
         busy = true;
         EventsButton.Visibility = Visibility.Collapsed;
@@ -315,6 +345,7 @@ public partial class MemCoreWindow : Window
             var passes = continuous ? 1 : (int)Passes.SelectedItem;
             var requested = Memory.SelectedItem is int size ? size.ToString() : "auto";
             int threads = automatic ? recommended!.Value : (int)Threads.SelectedItem;
+            if (selectedPlan.Has(15)) threads = Math.Max(2, threads);
             bool renew = Renew.IsChecked == true;
             bool awe = Awe.IsChecked == true;
             string profile = Preset.Text + (awe ? " · AWE" : "") + (renew ? " · новый буфер" : "");
@@ -325,7 +356,7 @@ public partial class MemCoreWindow : Window
         {
             busy = false;
             StopPanel.IsEnabled = true;
-            ErrorOptions.IsEnabled = true;
+            PlanButton.IsEnabled = ErrorOptions.IsEnabled = true;
             Awe.IsEnabled = Continuous.IsChecked != true && Memory.SelectedItem is int sizeMiB && sizeMiB <= PhysicalCoverage.LimitMiB;
             Renew.IsEnabled = Continuous.IsChecked != true;
             DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = RunButton.IsEnabled = SweepButton.IsEnabled = true;
@@ -381,9 +412,12 @@ public partial class MemCoreWindow : Window
         var errors = new MemCoreErrors(limit, threads);
         bool recheck = runs == 1 && Recheck.IsChecked == true;
         trace = runs == 1 ? new MemCoreTrace(recheck) : null;
-        var progress = new MemCoreProgress(passes, continuous);
+        var plan = runs == 1 ? selectedPlan : TestPlan.Default;
+        var stats = runs == 1 ? new AlgorithmStats(plan) : null;
+        int algorithmCount = plan.Ids.Length;
+        var progress = new MemCoreProgress(passes, continuous, plan);
         ErrorCounter.Text = $"Ошибок 0 / {limit}";
-        var metrics = new MemCoreMetrics(passes);
+        var metrics = new MemCoreMetrics(passes, plan);
         var buffers = new BufferSession(renew, passes, requested == "auto");
         var coverage = new CoverageSession(awe, renew, passes, threshold, map: awe);
         bool autoStopped = false;
@@ -391,7 +425,7 @@ public partial class MemCoreWindow : Window
         string mode = awe ? (renew ? "--awe-renew" : "--awe") : (renew ? "--renew" : "--report");
         if (threshold > 0) mode += $" --stop-after {threshold}";
         if (awe) mode += " --map";
-        if (trace != null) mode += $" --max-errors {limit} " + (recheck ? "--recheck" : "--trace");
+        if (trace != null) mode += $" --max-errors {limit} " + (recheck ? "--recheck" : "--trace") + " " + plan.Arguments;
         CoverageLabel.Text = awe ? "AWE · ожидание первого полного прохода…" : "Обычный буфер · физические страницы не отслеживаются.";
         MemCorePerformance? performance = null;
         int measuredSize = 0;
@@ -468,12 +502,24 @@ public partial class MemCoreWindow : Window
                     else Details.Text = "Повторная проверка запаса памяти…";
                     continue;
                 }
+                if (fields[0] == "timing")
+                {
+                    if (stats == null || activeBuffer == null || !stats.Timing(fields, progress)) invalid = true;
+                    continue;
+                }
+                if (fields is ["wait", var id, var seconds] && id == progress.Kind.ToString() &&
+                    int.TryParse(seconds, out int left) && left is > 0 and <= 300)
+                {
+                    Details.Text = $"{progress.Description} · осталось {left} с";
+                    continue;
+                }
                 if (fields[0] is "issue" or "mismatch")
                 {
                     if (activeBuffer == null || !(trace != null
                             ? trace.Accept(fields, errors, progress, activeBuffer.MiB)
                             : fields[0] == "mismatch" && errors.Accept(line, progress, activeBuffer.MiB)))
                         invalid = true;
+                    else if (trace != null) stats!.Issue(progress.Kind, trace.LastMs);
                     ErrorCounter.Text = $"Ошибок {errors.Count} / {limit}";
                     continue;
                 }
@@ -495,7 +541,9 @@ public partial class MemCoreWindow : Window
                         invalid = true;
                         continue;
                     }
-                    if (!invalid && trace != null && k == 0 && phase == 1)
+                    if (stats != null && !stats.CompletePhase(k, phase, activeBuffer.MiB)) invalid = true;
+                    if (!invalid && trace != null && MemCoreProgress.Reads(k, phase) &&
+                        (k != 11 || phase == MemCoreProgress.Plan[k].Phases.Length - 1))
                         trace.VerifiedBuffer = activeBuffer.Pass;
                     Bar.Value = (index * 100 + p) / runs;
                     Percent.Text = $"{Bar.Value} %";
@@ -507,10 +555,10 @@ public partial class MemCoreWindow : Window
             await worker.WaitForExitAsync();
             var measured = metrics.Finish(measuredSize, threads, simd);
             bool complete = coverage.Complete && buffers.Complete && progress.Complete && !invalid && measured != null &&
-                rates.Count == passes * MemCoreProgress.Plan.Length;
+                rates.Count == passes * algorithmCount;
             int completed = progress.CompletedPasses;
             autoStopped = !stopRequested && !invalid && progress.AtBoundary && buffers.Active != null &&
-                metrics.HasPasses(completed) && rates.Count == completed * MemCoreProgress.Plan.Length &&
+                metrics.HasPasses(completed) && rates.Count == completed * algorithmCount &&
                 coverage.ConfirmStop(worker.ExitCode, last, completed);
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
             if (errors.Count > 0 && worker.ExitCode == 1 && !invalid)
@@ -575,9 +623,9 @@ public partial class MemCoreWindow : Window
         trace = null;
         return new(started, clock.ElapsedMilliseconds, requested, continuous ? progress.CompletedPasses : passes,
             Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, detail,
-            profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance, runs == 1 ? buffers.Allocations.ToArray() : null,
+            profile, rates.ToArray(), temperatures.ToArray(), algorithmCount, performance, runs == 1 ? buffers.Allocations.ToArray() : null,
             performance != null || autoStopped ? coverage.Result : null, threshold, autoStopped, errors.First,
-            limit, continuous, errors.Count > 0 ? errors.Issues.ToArray() : null, errors.Count > 0 ? errors.Bits : null, diagnostic);
+            limit, continuous, errors.Count > 0 ? errors.Issues.ToArray() : null, errors.Count > 0 ? errors.Bits : null, diagnostic, runs == 1 ? plan : null, stats?.Snapshot());
     }
 
     void OpenMap(object sender, RoutedEventArgs e)

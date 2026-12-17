@@ -15,6 +15,7 @@ internal sealed class MemCoreTrace(bool recheck)
     readonly Queue<(long Tick, double? Cpu, double? Ram)> samples = new();
     readonly List<Observation> events = [];
     double? peakCpu, peakRam, initialCpu, initialRam;
+    internal long LastMs => events[^1].Ms;
     internal int VerifiedBuffer { get; set; }
 
     internal void Sample(long tick, double? cpu, double? ram)

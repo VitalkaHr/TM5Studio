@@ -5,6 +5,7 @@ partial class Tests
     static void CheckMemCorePlan()
     {
         CheckCoverage();
+        CheckMemCoreSelections();
         CheckAnalysis();
         var stream = new MemCoreProgress(1, true);
         var errors = new MemCoreErrors(2, 3);
@@ -51,14 +52,14 @@ partial class Tests
             Check(progress.Complete, $"MemCore {passes} passes");
             Check(!progress.Accept(passes, 8, 2, 100) && !progress.Complete, "MemCore extra phase rejected");
         }
-        var lines = new[] { "clean SSE2" }.Concat(counts.Select((c, i) =>
-            $"detected {i} {3 * (c - 1)} {3 * (c - 1)}")).Append("complete").ToArray();
-        Check(DetectionReport.Parse(lines, 0)?.Hits.Sum() == 60 &&
+        var lines = new[] { "clean SSE2" }.Concat(Enumerable.Range(0, 18).Select(i =>
+            $"detected {i} {DetectionReport.Trials(i)} {DetectionReport.Trials(i)}")).Append("complete").ToArray();
+        Check(DetectionReport.Parse(lines, 0)?.Hits.Sum() == 150 &&
             DetectionReport.Parse(lines[..^1], 0) == null, "diagnostic completion required");
         lines[1] = "detected 0 2 3";
         Check(DetectionReport.Parse(lines, 0) == null, "diagnostic false success rejected");
         lines[^1] = "missed";
-        Check(DetectionReport.Parse(lines, 1)?.Hits.Sum() == 59, "diagnostic partial detection");
+        Check(DetectionReport.Parse(lines, 1)?.Hits.Sum() == 149, "diagnostic partial detection");
         lines[1] = lines[2];
         Check(DetectionReport.Parse(lines, 1) == null, "diagnostic duplicate rejected");
         var broken = new MemCoreProgress(1);

@@ -16,6 +16,7 @@ public partial class ErrorAnalysisWindow : Window
         verified = item.Diagnostic?.VerifiedBuffer ?? 0;
         Caption.Text = $"{item.Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {item.Title}   ·   {item.Percent}%";
         Report.Text = analysis.Report;
+        ShowStats(item);
         Timeline.Text = analysis.Timeline();
         BitSummary.Text = $"Однобитных {analysis.Single}    ·    Многобитных {analysis.Events.Length - analysis.Single}";
         int max = Math.Max(1, Enumerable.Range(0, 64).Max(analysis.Total));
@@ -42,6 +43,37 @@ public partial class ErrorAnalysisWindow : Window
         Buffers.SelectionChanged += (_, _) => DrawMap();
         if (Buffers.Items.Count > 0) Buffers.SelectedIndex = (analysis.Events.FirstOrDefault()?.Buffer ?? 1) - 1;
         else Region.Text = "Нет данных о выделении буфера.";
+    }
+
+    void ShowStats(MemCoreEntry item)
+    {
+        if (item.Selection is not { Valid: true } plan || item.Statistics is not { Length: > 0 and <= 18 } stats ||
+            stats.Any(x => x == null) || !stats.Select(x => x.Kind).SequenceEqual(plan.Ids))
+        {
+            StatsTab.Visibility = Visibility.Collapsed;
+            return;
+        }
+        StatsCaption.Text = $"{plan.Summary}   ·   Начальное число {plan.Seed}";
+        Row("Алгоритм", "Время, с", "Сверено, МиБ", "Ошибки", "Первая, с", "Ошибок/ГиБ");
+        foreach (var s in stats)
+            Row(MemCoreProgress.Plan[s.Kind].Name, s.Seconds > 0 ? $"{s.Seconds:G4}" : "—",
+                $"{s.VerifiedBytes / 1048576.0:0.###}", s.Errors.ToString(),
+                s.FirstMs is long ms ? $"{ms / 1000.0:F3}" : "—", s.PerGiB ?? "—");
+
+        void Row(params string[] values)
+        {
+            int row = StatsRows.RowDefinitions.Count;
+            StatsRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int i = 0; i < values.Length; ++i)
+            {
+                var cell = new TextBlock { Text = values[i], Foreground = row == 0 ? Brushes.Aquamarine : Brushes.White,
+                    Margin = new Thickness(3, 5, 3, 5), TextWrapping = TextWrapping.Wrap, FontSize = 13,
+                    TextAlignment = i == 0 ? TextAlignment.Left : TextAlignment.Right };
+                Grid.SetColumn(cell, i);
+                Grid.SetRow(cell, row);
+                StatsRows.Children.Add(cell);
+            }
+        }
     }
 
     void DrawMap()

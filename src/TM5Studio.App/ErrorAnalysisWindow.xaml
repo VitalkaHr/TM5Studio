@@ -43,6 +43,21 @@
     <TabItem Header="Хронология" Padding="10,6">
      <TextBox x:Name="Timeline"/>
     </TabItem>
+    <TabItem x:Name="StatsTab" Header="Алгоритмы" Padding="10,6">
+     <DockPanel Margin="6">
+      <TextBlock x:Name="StatsCaption" DockPanel.Dock="Top" Margin="4,4,4,10" Foreground="#94D6FF" TextWrapping="Wrap"/>
+      <TextBlock DockPanel.Dock="Bottom" Margin="4,10,4,4" Foreground="#B8C6D9" TextWrapping="Wrap"
+        Text="Время включает выдержку. Первая ошибка отсчитывается от старта теста. Объём и ошибки на ГиБ учитывают только завершённые этапы сверки. Повторные чтения одного буфера входят в объём."/>
+      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+       <Grid x:Name="StatsRows">
+        <Grid.ColumnDefinitions>
+         <ColumnDefinition Width="160"/><ColumnDefinition Width="80"/><ColumnDefinition Width="94"/>
+         <ColumnDefinition Width="90"/><ColumnDefinition Width="108"/><ColumnDefinition Width="120"/>
+        </Grid.ColumnDefinitions>
+       </Grid>
+      </ScrollViewer>
+     </DockPanel>
+    </TabItem>
    </TabControl>
   </DockPanel>
  </Border>

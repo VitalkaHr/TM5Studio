@@ -1,0 +1,39 @@
+<Window x:Class="Studio.PlanWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="MemCore · Конструктор"
+ Width="730" Height="680" WindowStartupLocation="CenterOwner" Background="#0C1119" Foreground="#F1F5FC"
+ FontFamily="Segoe UI" FontSize="14">
+ <Border Padding="22,18">
+  <StackPanel>
+   <DockPanel>
+    <Button DockPanel.Dock="Right" Content="Сбросить" Click="Reset" Padding="12,4"/>
+    <Button DockPanel.Dock="Right" Content="Выбрать все" Click="All" Padding="12,4" Margin="0,0,8,0"/>
+    <TextBlock Text="Конструктор теста" FontSize="22" FontWeight="SemiBold"/>
+   </DockPanel>
+   <TextBlock x:Name="Summary" Foreground="#94D6FF" Margin="0,6,0,12" TextWrapping="Wrap"/>
+   <Border Background="#161F2D" CornerRadius="10" Padding="12">
+    <UniformGrid x:Name="Choices" Columns="2" Rows="9"/>
+   </Border>
+   <WrapPanel Margin="0,14,0,0">
+    <TextBlock Text="Bit Fade, с" VerticalAlignment="Center"/>
+    <ComboBox x:Name="Fade" Width="78" Height="30" VerticalContentAlignment="Center" Margin="8,0,18,0"/>
+    <TextBlock Text="Начальное число" VerticalAlignment="Center"/>
+    <TextBox x:Name="Seed" Width="112" Margin="8,0,0,0" VerticalContentAlignment="Center" MaxLength="10"
+      ToolTip="От 1 до 2147483647. Повторите число и параметры для воспроизведения шаблона."/>
+   </WrapPanel>
+   <TextBlock Foreground="#B8C6D9" Margin="0,9,0,12" TextWrapping="Wrap"
+     Text="Bit Fade выдерживает нули и единицы по отдельности. Windows может выгружать страницы обычного буфера. Cross Check требует минимум два потока."/>
+   <TextBlock Text="Мои наборы" FontWeight="SemiBold"/>
+   <DockPanel Margin="0,7,0,0">
+    <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Сохранить" Click="Save" Padding="12,4" Margin="8,0,0,0"/>
+    <TextBox x:Name="ProfileName" DockPanel.Dock="Right" Width="150" Margin="8,0,0,0" MaxLength="40"
+      ToolTip="Имя нового набора" VerticalContentAlignment="Center"/>
+    <ComboBox x:Name="Saved" Height="30" DisplayMemberPath="Name" VerticalContentAlignment="Center" SelectionChanged="LoadSaved"/>
+   </DockPanel>
+   <TextBlock x:Name="Status" Margin="0,8" Foreground="#FFD18B" TextWrapping="Wrap" MinHeight="38" Text="Введите имя для сохранения набора алгоритмов, выдержки и начального числа."/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button Content="Отмена" Width="100" IsCancel="True" Margin="0,0,8,0"/>
+    <Button x:Name="ApplyButton" Content="Применить" Width="130" Height="34" Click="Apply" Background="#67E1BF" Foreground="#102A28"/>
+   </StackPanel>
+  </StackPanel>
+ </Border>
+</Window>
