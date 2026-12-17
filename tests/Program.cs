@@ -168,6 +168,36 @@ partial class Tests
             "growth plot with mixed gains and repeats");
         preview.UpdateLayout();
         Save(preview, "research/memcore/window-example.png");
+        var fault = BufferFault.Parse("mismatch 2 6 1740800 FF 00 1 3", 2, 4);
+        var demoTime = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var faultView = new MemoryMapWindow(new MemCoreEntry(demoTime, 0,
+            "4", 3, "4 МиБ", "", 38, "Искусственное несовпадение", "", Fault: fault));
+        faultView.Show();
+        faultView.UpdateLayout();
+        Check(faultView.Tiles.Children.Count == 128 && faultView.Inspector.Text.Contains("Ошибка") &&
+            faultView.CoverageBar.Visibility == Visibility.Collapsed, "error marker and unknown cells");
+        Save(faultView, "research/memcore/map-error.png");
+        faultView.Close();
+        int[] mixed = Enumerable.Range(0, 128).Select(i => ((i / 9) % 4) switch
+        {
+            0 => 8, 1 => 0, 2 => i % 7 + 1, _ => 8
+        }).ToArray();
+        var example = new PhysicalCoverage(4096, 8192L * 1048576, 1024,
+            [1024, 1024 + mixed.Sum()], [Enumerable.Repeat(8, 128).ToArray(), mixed]);
+        var mapView = new MemoryMapWindow(new MemCoreEntry(demoTime, 800,
+            "4", 2, "4 МиБ", "", 100, "Пример", "", "AWE · учебные данные", Coverage: example));
+        mapView.Show();
+        mapView.UpdateLayout();
+        Check(mapView.Tiles.Children.Count == 128 && mapView.Pass.SelectedIndex == 1, "mixed map displays all cells");
+        Save(mapView, "research/memcore/map-example.png");
+        mapView.Width = 560;
+        mapView.Height = 420;
+        mapView.UpdateLayout();
+        var mapScroll = (ScrollViewer)mapView.Content;
+        var lastCell = mapView.Tiles.TranslatePoint(new Point(mapView.Tiles.ActualWidth,
+            mapView.Tiles.ActualHeight), (FrameworkElement)mapScroll.Content);
+        Check(lastCell.X <= mapScroll.ExtentWidth && lastCell.Y <= mapScroll.ExtentHeight, "small map fits scroll area");
+        mapView.Close();
         preview.Width = 480;
         preview.Height = 365;
         preview.UpdateLayout();

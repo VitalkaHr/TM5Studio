@@ -10,7 +10,7 @@
    <Button x:Name="SweepButton" DockPanel.Dock="Right" Width="158" Height="32" Content="Кэш и память" Click="OpenSweep" Foreground="#102A28" Background="#94D6FF"/>
    <Button x:Name="DiagnosticButton" DockPanel.Dock="Right" Width="145" Margin="0,0,8,0" Height="32" Content="Самодиагностика" Click="OpenDiagnostic"
      ToolTip="Проверка обнаружения искусственных ошибок в отдельном буфере 64 КиБ"/>
-   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α12</Run></TextBlock>
+   <TextBlock FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap">MemCore Engine <Run Foreground="#FFD18B" FontSize="14">α13</Run></TextBlock>
   </DockPanel>
   <TextBlock x:Name="Installed" TextWrapping="Wrap" Foreground="#B8C6D9" Margin="0,6,0,8"
     ToolTip="Оценка аппаратного резерва по разнице между установленной ОЗУ и памятью, видимой Windows. Эта область не тестируется."/>
@@ -103,6 +103,8 @@
   <DockPanel>
    <Button DockPanel.Dock="Right" x:Name="CompareButton" Content="Метрики" Margin="8,0,0,0" Width="96" Click="Compare"
      ToolTip="Показатели по алгоритмам и сравнение с предыдущими запусками"/>
+   <Button DockPanel.Dock="Right" x:Name="MapButton" Content="Карта памяти" Margin="8,0,0,0" Width="118" Click="OpenMap"
+     ToolTipService.ShowOnDisabled="True" ToolTip="Для новых серий AWE и запусков с подтверждённым несовпадением."/>
    <ComboBox x:Name="History" DisplayMemberPath="Summary" VerticalContentAlignment="Center" Height="30"/>
   </DockPanel>
   <TextBox x:Name="HistoryDetails" Text="{Binding SelectedItem.Description, ElementName=History, Mode=OneWay}" IsReadOnly="True"

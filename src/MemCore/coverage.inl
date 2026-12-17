@@ -2,6 +2,13 @@
 // Count identities only after a complete, successful pass.
 namespace coverage {
 constexpr unsigned maxMiB = 256;
+constexpr unsigned cells = 128;
+
+Word slotCount(Word pages, unsigned allocations) {
+    Word capacity = 1;
+    while (capacity < 2 * pages * allocations) capacity *= 2;
+    return capacity;
+}
 
 bool enableLock() {
     HANDLE token;
@@ -48,6 +55,8 @@ struct Growth {
 };
 
 bool selfTest() {
+    if (slotCount(512 * MiB / 4096, 20) * sizeof(Word) != 64 * MiB ||
+        slotCount(1024 * MiB / 4096, 20) * sizeof(Word) != 128 * MiB) return false;
     Growth growth;
     if (growth.stop(8, 2) || growth.stop(8, 2) || growth.stop(9, 2) ||
         growth.stop(9, 2) || !growth.stop(9, 2) || growth.stop(9, 0)) return false;
@@ -72,8 +81,7 @@ struct Session {
         totalBytes = stats.ullTotalPhys;
         pageSize = page;
         pages = bytes / page;
-        seen.capacity = 1;
-        while (seen.capacity < 2 * pages * (renew ? passes : 1)) seen.capacity *= 2;
+        seen.capacity = slotCount(pages, renew ? passes : 1);
         seen.slots = static_cast<Word*>(VirtualAlloc(nullptr, seen.capacity * sizeof(Word),
             MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
         frames = static_cast<ULONG_PTR*>(VirtualAlloc(nullptr, pages * sizeof(ULONG_PTR),
@@ -98,12 +106,23 @@ struct Session {
         return ok;
     }
 
-    bool record(unsigned pass) {
+    bool record(unsigned pass, bool map) {
         if (!held || held != pages) return false;
-        for (ULONG_PTR i = 0; i < held; ++i)
-            if (!seen.insert(frames[i])) return false;
-        return Line().add("coverage").number(pass).number(pageSize).number(pages)
-            .number(seen.unique).number(totalBytes).send();
+        // Only report counts grouped by buffer offset, never frame numbers.
+        unsigned fresh[cells];
+        ULONG_PTR i = 0;
+        for (unsigned cell = 0; cell < cells; ++cell) {
+            Word before = seen.unique;
+            ULONG_PTR end = held * (cell + 1) / cells;
+            for (; i < end; ++i)
+                if (!seen.insert(frames[i])) return false;
+            fresh[cell] = unsigned(seen.unique - before);
+        }
+        Message<192 + cells * 5> line;
+        line.add("coverage").number(pass).number(pageSize).number(pages)
+            .number(seen.unique).number(totalBytes);
+        if (map) for (auto value : fresh) line.number(value);
+        return line.send();
     }
 
     bool close() {

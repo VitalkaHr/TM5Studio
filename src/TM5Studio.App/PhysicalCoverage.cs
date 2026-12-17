@@ -1,9 +1,16 @@
 namespace Studio;
 
 // Counts are scoped to one MemCore process. No frame identities cross the pipe.
-internal sealed record PhysicalCoverage(int PageBytes, long WindowsBytes, int PagesPerPass, int[] UniqueByPass)
+internal sealed record PhysicalCoverage(int PageBytes, long WindowsBytes, int PagesPerPass, int[] UniqueByPass,
+    int[][]? NewPages = null)
 {
     internal const int LimitMiB = 256;
+    internal const int Cells = 128;
+    internal int Boundary(int cell) => cell * PagesPerPass / Cells;
+    internal int CellPages(int cell) => Boundary(cell + 1) - Boundary(cell);
+    internal bool HasMap => Valid && NewPages != null && NewPages.Length == UniqueByPass.Length &&
+        NewPages.Select((row, i) => row?.Length == Cells &&
+            row.Select((n, cell) => n >= 0 && n <= CellPages(cell)).All(ok => ok) && row.Sum() == Gain(i)).All(ok => ok);
     internal bool Valid => PageBytes is >= 4096 and <= 1048576 && 1048576 % PageBytes == 0 &&
         PagesPerPass > 0 && (long)PagesPerPass * PageBytes <= LimitMiB * 1048576L &&
         WindowsBytes > 0 && UniqueByPass is { Length: > 0 and <= 20 } &&
@@ -30,7 +37,7 @@ internal sealed record PhysicalCoverage(int PageBytes, long WindowsBytes, int Pa
         $"\nНовых по проходам · {string.Join(" / ", Enumerable.Range(0, UniqueByPass.Length).Select(Gain))}";
 }
 
-internal sealed class CoverageSession(bool enabled, bool renew, int passes, int threshold = 0)
+internal sealed class CoverageSession(bool enabled, bool renew, int passes, int threshold = 0, bool map = false)
 {
     internal PhysicalCoverage? Result { get; private set; }
     internal bool Ready(int completed) => !enabled || (Result?.UniqueByPass.Length ?? 0) == completed;
@@ -43,7 +50,8 @@ internal sealed class CoverageSession(bool enabled, bool renew, int passes, int 
     internal bool Accept(string[] fields, int completed, BufferAllocation? buffer)
     {
         if (!enabled || ShouldStop || buffer == null || completed < 1 || completed > passes || !Ready(completed - 1) ||
-            fields is not ["coverage", var pass, var size, var count, var unique, var total] ||
+            fields.Length != 6 + (map ? PhysicalCoverage.Cells : 0) ||
+            fields is not ["coverage", var pass, var size, var count, var unique, var total, ..] ||
             pass != completed.ToString() || buffer.Pass != (renew ? completed : 1) ||
             !int.TryParse(size, out int page) || !int.TryParse(count, out int pages) ||
             (long)page * pages != buffer.MiB * 1048576L || !int.TryParse(unique, out int frames) ||
@@ -52,6 +60,14 @@ internal sealed class CoverageSession(bool enabled, bool renew, int passes, int 
             return false;
         var next = new PhysicalCoverage(page, bytes, pages, [.. Result?.UniqueByPass ?? [], frames]);
         if (!next.Valid) return false;
+        if (map)
+        {
+            var row = new int[PhysicalCoverage.Cells];
+            for (int i = 0; i < row.Length; ++i)
+                if (!int.TryParse(fields[6 + i], out row[i])) return false;
+            next = next with { NewPages = [.. Result?.NewPages ?? [], row] };
+            if (!next.HasMap) return false;
+        }
         Result = next;
         return true;
     }

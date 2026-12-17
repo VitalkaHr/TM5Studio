@@ -8,8 +8,9 @@ internal sealed record MemCoreEntry(DateTimeOffset Started, long ElapsedMs,
     int Percent, string Title, string Detail, string? Profile = null,
     RatePoint[]? Rates = null, HeatPoint[]? Heat = null, int? AlgorithmCount = null,
     MemCorePerformance? Performance = null, BufferAllocation[]? Buffers = null, PhysicalCoverage? Coverage = null,
-    int StopAfter = 0, bool AutoStopped = false)
+    int StopAfter = 0, bool AutoStopped = false, BufferFault? Fault = null)
 {
+    internal bool HasMap => Coverage?.HasMap == true || Fault?.Valid == true;
     public string Summary => $"{Started.LocalDateTime:dd.MM.yyyy HH:mm:ss}   ·   {Profile}   ·   {Title}   ·   {Percent}%";
     string Work => Performance?.Teams is { } teams ? $"{teams.Length * MemCoreBenchmark.Rounds} замеров" :
         Profile == "Бенчмарк" ? "серия прервана" :

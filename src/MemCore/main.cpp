@@ -26,15 +26,16 @@ bool cancelled(bool pipe) {
 }
 
 // Bounded ASCII messages, one per line. No locale or runtime DLL required.
-struct Line {
-    char data[192];
+template<unsigned capacity>
+struct Message {
+    char data[capacity];
     unsigned used = 0;
     void put(char c) { if (used < sizeof data) data[used++] = c; }
-    Line& add(const char* s) {
+    Message& add(const char* s) {
         while (*s) put(*s++);
         return *this;
     }
-    Line& number(Word value, unsigned base = 10) {
+    Message& number(Word value, unsigned base = 10) {
         char digits[20];
         unsigned count = 0;
         do {
@@ -46,12 +47,14 @@ struct Line {
         return *this;
     }
     bool send() {
+        if (used == capacity) return false;
         put('\n');
         DWORD written;
         return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), data, used, &written, nullptr)
             && written == used;
     }
 };
+using Line = Message<192>;
 
 Word pattern(Word index, unsigned pass, unsigned kind) {
     if (kind < 2)
@@ -504,6 +507,9 @@ int run(int argc, wchar_t** args) {
     bool demo = diagnosticRun || (argc == 2 && !lstrcmpW(args[1], L"--self-test"));
     bool pipe = argc > 1 && !lstrcmpW(args[argc-1], L"--pipe");
     int length = argc - int(pipe);
+    bool map = (length == 9 || length == 11) && !lstrcmpW(args[length-1], L"--map") &&
+        (!lstrcmpW(args[7], L"--awe") || !lstrcmpW(args[7], L"--awe-renew"));
+    if (map) --length;
     unsigned threshold = 0;
     if (length == 10 && !lstrcmpW(args[8], L"--stop-after") &&
         (!lstrcmpW(args[7], L"--awe") || !lstrcmpW(args[7], L"--awe-renew"))) {
@@ -536,7 +542,7 @@ int run(int argc, wchar_t** args) {
         if (measuring) mib = limit * 2;
     }
     if (!demo && !measuring && ((!mib && !automatic) || !passes || !count)) {
-        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5 (AWE only)]").send();
+        Line().add("MemCore --mib auto|MiB --passes 1..20 [--threads 1..16 [--report|--renew|--awe|--awe-renew]] [--stop-after 1..5] [--map] (last two AWE only)").send();
         Line().add("MemCore --sweep 1|8|64|256 [--threads 1..16 [--adaptive|--fixed]] | --self-test | --diagnose | --help").send();
         return argc == 2 && !lstrcmpW(args[1], L"--help") ? Passed : Invalid;
     }
@@ -615,7 +621,7 @@ int run(int argc, wchar_t** args) {
                 }
                 status = scan(count, passes, avx, pipe, r, false, kinds, 1, nullptr, (renew || awe) ? pass : 0);
                 if (status != Passed) break;
-                if (awe && !physical.record(pass)) { status = Fault; break; }
+                if (awe && !physical.record(pass, map)) { status = Fault; break; }
                 if (awe && growth.stop(physical.seen.unique, threshold) && pass < passes) {
                     stoppedAfter = pass;
                     status = cancelled(pipe) ? Stopped : Plateau;

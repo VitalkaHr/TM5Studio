@@ -160,6 +160,7 @@ public partial class MemCoreWindow : Window
         if (clock.IsRunning) return;
         var item = History.SelectedItem as MemCoreEntry;
         CompareButton.IsEnabled = !busy && item?.Performance?.Valid == true;
+        MapButton.IsEnabled = !busy && item?.HasMap == true;
         RatesChart.ToolTip = HeatChart.ToolTip = item?.Summary;
         ShowGrowth(item?.Coverage, item?.StopAfter ?? 0, true);
         ShowPlots(item?.Rates ?? [], item?.Heat ?? [], item?.ElapsedMs ?? 0);
@@ -255,6 +256,7 @@ public partial class MemCoreWindow : Window
         bool benchmark = sender == BenchmarkButton;
         bool automatic = Threads.SelectedItem is string;
         busy = true;
+        MapButton.IsEnabled = false;
         StopPanel.IsEnabled = Awe.IsEnabled = false;
         stopRequested = false;
         Renew.IsEnabled = DiagnosticButton.IsEnabled = Options.IsEnabled = History.IsEnabled = BenchmarkButton.IsEnabled = CompareButton.IsEnabled = SweepButton.IsEnabled = false;
@@ -340,11 +342,13 @@ public partial class MemCoreWindow : Window
     {
         var metrics = new MemCoreMetrics(passes);
         var buffers = new BufferSession(renew, passes, requested == "auto");
-        var coverage = new CoverageSession(awe, renew, passes, threshold);
+        var coverage = new CoverageSession(awe, renew, passes, threshold, map: awe);
+        BufferFault? fault = null;
         bool autoStopped = false;
         ShowGrowth(null, 0, false);
         string mode = awe ? (renew ? "--awe-renew" : "--awe") : (renew ? "--renew" : "--report");
         if (threshold > 0) mode += $" --stop-after {threshold}";
+        if (awe) mode += " --map";
         CoverageLabel.Text = awe ? "AWE · ожидание первого полного прохода…" : "Обычный буфер · физические страницы не отслеживаются.";
         MemCorePerformance? performance = null;
         int measuredSize = 0;
@@ -453,6 +457,8 @@ public partial class MemCoreWindow : Window
                 metrics.HasPasses(completed) && rates.Count == completed * MemCoreProgress.Plan.Length &&
                 coverage.ConfirmStop(worker.ExitCode, last, completed);
             (Stage.Text, Details.Text) = Finish(worker.ExitCode, last, complete);
+            if (!invalid && worker.ExitCode == 1 && !progress.Complete && activeBuffer != null)
+                fault = BufferFault.Parse(last, progress.CurrentPass, activeBuffer.MiB);
             if (autoStopped)
             {
                 Stage.Text = "Автоостановка · нет новых страниц";
@@ -494,7 +500,13 @@ public partial class MemCoreWindow : Window
         return new(started, clock.ElapsedMilliseconds, requested, passes,
             Configuration.Text, Speed.Text, (int)Bar.Value, Stage.Text, Details.Text,
             profile, rates.ToArray(), temperatures.ToArray(), MemCoreProgress.Plan.Length, performance, runs == 1 ? buffers.Allocations.ToArray() : null,
-            performance != null || autoStopped ? coverage.Result : null, threshold, autoStopped);
+            performance != null || autoStopped ? coverage.Result : null, threshold, autoStopped, fault);
+    }
+
+    void OpenMap(object sender, RoutedEventArgs e)
+    {
+        if (!busy && History.SelectedItem is MemCoreEntry { HasMap: true } item)
+            new MemoryMapWindow(item) { Owner = this }.ShowDialog();
     }
 
     void Compare(object sender, RoutedEventArgs e)

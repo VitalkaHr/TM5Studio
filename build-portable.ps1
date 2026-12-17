@@ -19,7 +19,7 @@ New-Item -Type File -Path "$target\portable.flag" -Force | Out-Null
 Copy-Item THIRD_PARTY.md,README.md -Destination $target
 Copy-Item licenses -Destination $target -Recurse -Force
 New-Item -ItemType Directory -Force "$target\docs" | Out-Null
-Copy-Item docs/dashboard.png,docs/diagnostics.png,docs/memcore.png -Destination "$target\docs"
+Copy-Item docs/dashboard.png,docs/diagnostics.png,docs/memcore.png,docs/memory-map.png -Destination "$target\docs"
 if(!(Test-Path "$target\coreclr.dll") -or !(Test-Path "$target\LibreHardwareMonitorLib.dll")){throw 'Missing portable dependencies'}
 if($Personal){
     $source=Join-Path $PSScriptRoot 'research\v0.13.1\original'

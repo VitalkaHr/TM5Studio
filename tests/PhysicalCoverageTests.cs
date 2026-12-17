@@ -12,6 +12,21 @@ partial class Tests
         BufferAllocation Buffer(int pass) => new(pass, 4, 512);
         string[] Row(int pass, int unique) =>
             ["coverage", pass.ToString(), "4096", "1024", unique.ToString(), "8589934592"];
+        var mapped = new CoverageSession(true, true, 2, map: true);
+        string[] Mapped(int pass, int unique, string n) => [.. Row(pass, unique), .. Enumerable.Repeat(n, 128)];
+        Check(!mapped.Accept(Row(1, 1024), 1, Buffer(1)) &&
+            mapped.Accept(Mapped(1, 1024, "8"), 1, Buffer(1)) &&
+            !mapped.Accept(Mapped(2, 1025, "0"), 2, Buffer(2)) &&
+            !mapped.Accept(Mapped(2, 1025, "-1"), 2, Buffer(2)) &&
+            mapped.Accept(Mapped(2, 1152, "1"), 2, Buffer(2)) && mapped.Result?.HasMap == true,
+            "map cells match growth, reject incomplete and invalid maps");
+        var old = new PhysicalCoverage(4096, 8589934592, 1024, [1024]);
+        Check(old.Valid && !old.HasMap && !(old with { NewPages = [new int[127]] }).HasMap,
+            "legacy coverage has no invented locations");
+        Check(BufferFault.Parse("mismatch 1 4 1048568 1 0 1 1", 1, 1)?.Cell == 127 &&
+            BufferFault.Parse("mismatch 1 4 1048576 1 0 1 1", 1, 1) == null &&
+            BufferFault.Parse("mismatch 1 4 4 1 0 1 1", 1, 1) == null &&
+            BufferFault.Parse("mismatch 1 4 0 1 1 1 1", 1, 1) == null, "error map bounds");
         Check(!session.Complete && !session.Accept(Row(1, 1000), 1, Buffer(1))
             && !session.Accept(Row(2, 1024), 2, Buffer(2))
             && !session.Accept(Row(1, 1024), 1, null), "coverage requires first complete buffer");
@@ -82,13 +97,22 @@ partial class Tests
         Console.WriteLine(entry.Coverage!.Description);
         dialog.UpdateLayout();
         Save(dialog, "research/memcore/awe.png");
+        Check(dialog.MapButton.IsEnabled && entry.Coverage.HasMap, "live page map persisted");
+        var map = new MemoryMapWindow(entry);
+        map.Show();
+        map.UpdateLayout();
+        Check(map.Pass.Items.Count == 3 && map.Tiles.Children.Count == 128, "map opens on last pass");
+        Save(map, "research/memcore/map.png");
+        map.Pass.SelectedIndex = 0;
+        Check(map.Breakdown.Text.EndsWith("повторных 0"), "first pass fully new");
+        map.Close();
         dialog.Renew.IsChecked = false;
         dialog.Passes.SelectedItem = 6;
         dialog.StopAfter.SelectedIndex = 2;
         Run(false);
         var early = saved.Recent().First();
         Check(early is { Percent: 50, Passes: 6, StopAfter: 2, AutoStopped: true, Performance: null,
-            Coverage.UniqueByPass: [1024, 1024, 1024] } && dialog.GrowthBars.Children.Count == 2 &&
+            Coverage.UniqueByPass: [1024, 1024, 1024], Coverage.HasMap: true } && dialog.GrowthBars.Children.Count == 2 &&
             dialog.Stage.Text.Contains("Автоостановка") && !dialog.CompareButton.IsEnabled,
             "auto-stop after 3 of 6, retain coverage, exclude incomplete metrics");
         dialog.UpdateLayout();
